@@ -16,16 +16,6 @@
       "no_devices_found": "No Dri-Eaz dehumidifiers found via Bluetooth"
     }
   },
-  "options": {
-    "step": {
-      "init": {
-        "description": "Configure polling settings for your Dri-Eaz dehumidifier.",
-        "data": {
-          "scan_interval": "Polling interval (seconds)"
-        }
-      }
-    }
-  },
   "entity": {
     "humidifier": {
       "dehumidifier": {

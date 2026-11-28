@@ -142,7 +142,8 @@ async def test_humidifier_commands_and_toggle_guards(
     )
     mock_ble_client.toggle_power.assert_awaited_once()
 
-    # Set target humidity
+    # Set target humidity (optimistic update skips redundant full poll_state)
+    polls_before = mock_ble_client.poll_state.await_count
     await hass.services.async_call(
         HUMIDIFIER_DOMAIN,
         SERVICE_SET_HUMIDITY,
@@ -150,8 +151,12 @@ async def test_humidifier_commands_and_toggle_guards(
         blocking=True,
     )
     mock_ble_client.set_humidistat_setpoint.assert_awaited_once_with(50)
+    assert mock_ble_client.poll_state.await_count == polls_before
+    hum_after = hass.states.get(entity_id)
+    assert hum_after is not None
+    assert hum_after.attributes[ATTR_HUMIDITY] == 50
 
-    # Switch to continuous mode
+    # Switch to continuous mode (optimistic update skips redundant full poll_state)
     await hass.services.async_call(
         HUMIDIFIER_DOMAIN,
         SERVICE_SET_MODE,
@@ -159,6 +164,10 @@ async def test_humidifier_commands_and_toggle_guards(
         blocking=True,
     )
     mock_ble_client.set_humidistat.assert_awaited_once_with(False)
+    assert mock_ble_client.poll_state.await_count == polls_before
+    hum_after = hass.states.get(entity_id)
+    assert hum_after is not None
+    assert hum_after.attributes[ATTR_MODE] == MODE_CONTINUOUS
 
     # Invalid mode raises ServiceValidationError
     with pytest.raises(ServiceValidationError):
@@ -257,6 +266,7 @@ async def test_passive_advertisement_triggers_refresh_and_slow_counter_merge(
     assert mock_ble_client.poll_state.await_count == 1
 
     # Intermediate poll omits slow counters, coordinator preserves previous values
+    # and backs off update_interval to idle cadence (300s) when not running
     mock_ble_client.poll_state.return_value = DehumidifierState(
         inlet_temp_c=24.0,
         inlet_rh=46.0,
@@ -268,6 +278,8 @@ async def test_passive_advertisement_triggers_refresh_and_slow_counter_merge(
     assert coordinator.data.job_hours == 1
     assert coordinator.data.life_hours == 1
     assert coordinator.data.delta_gpp == 1.5
+    assert coordinator.update_interval is not None
+    assert coordinator.update_interval.total_seconds() == 300
 
     # First advertisement establishes baseline without triggering refresh
     calls_before = mock_ble_client.poll_state.await_count

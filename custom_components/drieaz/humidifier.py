@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from homeassistant.components.humidifier import (
@@ -89,7 +90,7 @@ class DriEazHumidifier(DriEazEntity, HumidifierEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the dehumidifier on (state-guarded against toggle inversion)."""
 
-        async def _cmd(client: DriEazClient) -> None:
+        async def _cmd(client: DriEazClient) -> bool:
             current = await client.read_power_state()
             if current.is_busy:
                 raise HomeAssistantError(
@@ -97,13 +98,15 @@ class DriEazHumidifier(DriEazEntity, HumidifierEntity):
                 )
             if not current.is_running:
                 await client.toggle_power()
+                return True
+            return False
 
         await self.coordinator.async_execute_command(_cmd)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the dehumidifier off (state-guarded against toggle inversion)."""
 
-        async def _cmd(client: DriEazClient) -> None:
+        async def _cmd(client: DriEazClient) -> bool:
             current = await client.read_power_state()
             if current.is_busy:
                 raise HomeAssistantError(
@@ -111,6 +114,8 @@ class DriEazHumidifier(DriEazEntity, HumidifierEntity):
                 )
             if current.is_running:
                 await client.toggle_power()
+                return True
+            return False
 
         await self.coordinator.async_execute_command(_cmd)
 
@@ -121,7 +126,10 @@ class DriEazHumidifier(DriEazEntity, HumidifierEntity):
         async def _cmd(client: DriEazClient) -> None:
             await client.set_humidistat_setpoint(clamped)
 
-        await self.coordinator.async_execute_command(_cmd)
+        await self.coordinator.async_execute_command(
+            _cmd,
+            optimistic_update=lambda s: replace(s, humidistat_setpoint=clamped),
+        )
 
     async def async_set_mode(self, mode: str) -> None:
         """Switch between humidistat and continuous drying modes."""
@@ -135,4 +143,9 @@ class DriEazHumidifier(DriEazEntity, HumidifierEntity):
         async def _cmd(client: DriEazClient) -> None:
             await client.set_humidistat(enable_humidistat)
 
-        await self.coordinator.async_execute_command(_cmd)
+        await self.coordinator.async_execute_command(
+            _cmd,
+            optimistic_update=lambda s: replace(
+                s, humidistat_enabled=enable_humidistat
+            ),
+        )

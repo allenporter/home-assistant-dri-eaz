@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 from datetime import datetime
 from typing import Self
 
@@ -45,6 +46,7 @@ from .const import (
     CHAR_STATES,
     CHAR_TIME_DATA,
     DeviceKind,
+    IconState,
 )
 from .models import DehumidifierState, DeviceInfo
 from .protocol import (
@@ -94,6 +96,7 @@ class DriEazClient:
         name: str | None = None,
         device_kind: DeviceKind = DeviceKind.UNKNOWN,
         calibrate_timeout: float = 8.0,
+        ble_device_callback: Callable[[], BLEDevice] | None = None,
     ) -> None:
         self._device = device
         self._name = name or (
@@ -103,6 +106,7 @@ class DriEazClient:
         )
         self._device_kind = device_kind
         self._calibrate_timeout = calibrate_timeout
+        self._ble_device_callback = ble_device_callback
         self._client: BleakClient | None = None
         self._calibrated = False
 
@@ -131,6 +135,7 @@ class DriEazClient:
                 BleakClientWithServiceCache,
                 self._device,
                 self._name,
+                ble_device_callback=self._ble_device_callback,
             )
         else:
             client = BleakClient(self._device)
@@ -182,14 +187,19 @@ class DriEazClient:
             await asyncio.wait_for(confirmed.wait(), timeout=self._calibrate_timeout)
             self._calibrated = True
         except TimeoutError as err:
-            raise DriEazCalibrationError(
-                f"Calibrate handshake timed out after {self._calibrate_timeout}s"
-            ) from err
-        finally:
             try:
                 await client.stop_notify(CHAR_CALIBRATE)
             except Exception:
                 _LOGGER.debug("Failed to stop notify on Calibrate", exc_info=True)
+            raise DriEazCalibrationError(
+                f"Calibrate handshake timed out after {self._calibrate_timeout}s"
+            ) from err
+        except Exception:
+            try:
+                await client.stop_notify(CHAR_CALIBRATE)
+            except Exception:
+                _LOGGER.debug("Failed to stop notify on Calibrate", exc_info=True)
+            raise
 
     async def _read_optional(self, uuid: str) -> bytes | None:
         client = self._require_client()
@@ -228,6 +238,15 @@ class DriEazClient:
             await self._read_optional(CHAR_POWER_TYPE) if include_device_info else None
         )
 
+        # Read core state bitfields first so we can skip zero-in-idle characteristics
+        states_raw = await self._read_optional(CHAR_STATES)
+        relays_raw = await self._read_optional(CHAR_RELAYS)
+        icon_state_raw = await self._read_optional(CHAR_ICON_STATE)
+
+        states = decode_states(states_raw) if states_raw else None
+        relays = decode_relays(relays_raw) if relays_raw else None
+        icon_state = decode_icon_state(icon_state_raw) if icon_state_raw else None
+
         inlet_temp = await self._read_optional(CHAR_INLET_TEMP)
         inlet_rh = await self._read_optional(CHAR_INLET_RH)
         inlet_gpp = await self._read_optional(CHAR_INLET_GPP)
@@ -244,7 +263,15 @@ class DriEazClient:
         outlet_gpp = await self._read_optional(CHAR_OUTLET_GPP)
         process_temp = await self._read_optional(CHAR_PROCESS_TEMP)
         process_rh = await self._read_optional(CHAR_PROCESS_RH)
-        amps = await self._read_optional(CHAR_AMPS)
+
+        if relays is not None and not (
+            relays.compressor or relays.blower or relays.blower_high
+        ):
+            amps_val: float | None = 0.0
+        else:
+            amps_raw = await self._read_optional(CHAR_AMPS)
+            amps_val = decode_scaled_int16(amps_raw) if amps_raw else None
+
         job_hours = (
             await self._read_optional(CHAR_JOB_HOURS) if include_slow_counters else None
         )
@@ -265,11 +292,27 @@ class DriEazClient:
         )
         humidistat = await self._read_optional(CHAR_HUMIDISTAT)
         setpoint = await self._read_optional(CHAR_HUMIDISTAT_SETPOINT)
-        states = await self._read_optional(CHAR_STATES)
-        relays = await self._read_optional(CHAR_RELAYS)
-        icon_state = await self._read_optional(CHAR_ICON_STATE)
-        icon_countdown = await self._read_optional(CHAR_ICON_COUNTDOWN)
-        purge_countdown = await self._read_optional(CHAR_PURGE_COUNTDOWN)
+
+        if icon_state == IconState.NO_ICON:
+            icon_countdown_val: int | None = 0
+        else:
+            icon_countdown_raw = await self._read_optional(CHAR_ICON_COUNTDOWN)
+            icon_countdown_val = (
+                decode_int16(icon_countdown_raw) if icon_countdown_raw else None
+            )
+
+        if (
+            states is not None
+            and not states.water_removal
+            and relays is not None
+            and not relays.pump
+        ):
+            purge_countdown_val: int | None = 0
+        else:
+            purge_countdown_raw = await self._read_optional(CHAR_PURGE_COUNTDOWN)
+            purge_countdown_val = (
+                decode_int16(purge_countdown_raw) if purge_countdown_raw else None
+            )
 
         return DehumidifierState(
             device_info=device_info,
@@ -289,7 +332,7 @@ class DriEazClient:
             ),
             process_temp_c=decode_scaled_int16(process_temp) if process_temp else None,
             process_rh=decode_scaled_int16(process_rh) if process_rh else None,
-            amps=decode_scaled_int16(amps) if amps else None,
+            amps=amps_val,
             job_hours=decode_int16(job_hours) if job_hours else None,
             life_hours=decode_int16(life_hours) if life_hours else None,
             filter_clean_hours=decode_int16(filter_clean) if filter_clean else None,
@@ -298,13 +341,11 @@ class DriEazClient:
             humidistat_setpoint=(
                 decode_humidistat_setpoint(setpoint) if setpoint else None
             ),
-            states=decode_states(states) if states else None,
-            relays=decode_relays(relays) if relays else None,
-            icon_state=decode_icon_state(icon_state) if icon_state else None,
-            icon_countdown=(decode_int16(icon_countdown) if icon_countdown else None),
-            purge_countdown=(
-                decode_int16(purge_countdown) if purge_countdown else None
-            ),
+            states=states,
+            relays=relays,
+            icon_state=icon_state,
+            icon_countdown=icon_countdown_val,
+            purge_countdown=purge_countdown_val,
             power_type=decode_power_type(power_type) if power_type else None,
         )
 

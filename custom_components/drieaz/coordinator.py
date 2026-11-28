@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import timedelta
@@ -27,12 +28,18 @@ from .ble import (
     DriEazError,
     parse_manufacturer_data,
 )
-from .const import DEFAULT_SCAN_INTERVAL_SECONDS, DOMAIN
+from .const import (
+    ACTIVE_SCAN_INTERVAL_SECONDS,
+    DOMAIN,
+    IDLE_SCAN_INTERVAL_SECONDS,
+    SLOW_COUNTER_INTERVAL_SECONDS,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 COMMAND_SETTLE_SECONDS = 1.5
-SLOW_COUNTER_POLL_EVERY = 5
+ACTIVE_SCAN_INTERVAL = timedelta(seconds=ACTIVE_SCAN_INTERVAL_SECONDS)
+IDLE_SCAN_INTERVAL = timedelta(seconds=IDLE_SCAN_INTERVAL_SECONDS)
 
 
 class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
@@ -47,7 +54,6 @@ class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
         device_kind: DeviceKind,
         serial_number: str | None = None,
         model_name: str | None = None,
-        scan_interval: int = DEFAULT_SCAN_INTERVAL_SECONDS,
     ) -> None:
         """Initialize the Dri-Eaz coordinator."""
         self.address = address
@@ -57,7 +63,8 @@ class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
         self.cached_device_info: DeviceInfo | None = None
         self.last_advertisement: DriEazAdvertisement | None = None
         self.last_service_info: bluetooth.BluetoothServiceInfoBleak | None = None
-        self._poll_count = 0
+        self._last_mfr_bytes: bytes | None = None
+        self._last_slow_poll_monotonic: float | None = None
         self._lock = asyncio.Lock()
 
         super().__init__(
@@ -65,7 +72,8 @@ class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
             _LOGGER,
             config_entry=config_entry,
             name=f"{DOMAIN}_{address}",
-            update_interval=timedelta(seconds=scan_interval),
+            update_interval=ACTIVE_SCAN_INTERVAL,
+            always_update=False,
         )
 
         self._unsub_bluetooth: Callable[[], None] = bluetooth.async_register_callback(
@@ -89,12 +97,13 @@ class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
         """Track passive BLE advertisements between active GATT polls."""
         self.last_service_info = service_info
         mfr = service_info.manufacturer_data.get(MANUFACTURER_ID)
-        if not mfr:
+        if not mfr or mfr == self._last_mfr_bytes:
             return
         try:
             adv = parse_manufacturer_data(mfr, self.device_kind)
         except ValueError:
             return
+        self._last_mfr_bytes = mfr
         prev_adv = self.last_advertisement
         self.last_advertisement = adv
         if self.serial_number is None:
@@ -169,6 +178,12 @@ class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
             )
         return ble_device
 
+    def _update_polling_cadence(self, state: DehumidifierState) -> None:
+        """Use active scan interval while running and back off when idle."""
+        target = ACTIVE_SCAN_INTERVAL if state.is_running else IDLE_SCAN_INTERVAL
+        if self.update_interval != target:
+            self.update_interval = target
+
     def _merge_state(self, state: DehumidifierState) -> DehumidifierState:
         """Merge cached DeviceInfo and slow-changing counters into a new snapshot."""
         prev = self.data
@@ -204,11 +219,17 @@ class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
             try:
                 ble_device = self._get_ble_device()
                 include_info = self.cached_device_info is None
-                include_slow = (self._poll_count % SLOW_COUNTER_POLL_EVERY) == 0
+                now = time.monotonic()
+                include_slow = (
+                    self._last_slow_poll_monotonic is None
+                    or (now - self._last_slow_poll_monotonic)
+                    >= SLOW_COUNTER_INTERVAL_SECONDS
+                )
                 client = DriEazClient(
                     ble_device,
                     name=self.device_name,
                     device_kind=self.device_kind,
+                    ble_device_callback=self._get_ble_device,
                 )
                 async with client:
                     state = await client.poll_state(
@@ -220,14 +241,19 @@ class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
                     f"Error communicating with Dri-Eaz {self.address}: {err}"
                 ) from err
 
-            self._poll_count += 1
-            return self._merge_state(state)
+            if include_slow:
+                self._last_slow_poll_monotonic = now
+            merged = self._merge_state(state)
+            self._update_polling_cadence(merged)
+            return merged
 
     async def async_execute_command(
         self,
-        command: Callable[[DriEazClient], Awaitable[None]],
+        command: Callable[[DriEazClient], Awaitable[bool | None]],
         *,
         refresh_slow_counters: bool = False,
+        optimistic_update: Callable[[DehumidifierState], DehumidifierState]
+        | None = None,
     ) -> DehumidifierState:
         """Connect, calibrate, run a command, re-poll state, and disconnect."""
         async with self._lock:
@@ -237,14 +263,19 @@ class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
                     ble_device,
                     name=self.device_name,
                     device_kind=self.device_kind,
+                    ble_device_callback=self._get_ble_device,
                 )
                 async with client:
-                    await command(client)
-                    await asyncio.sleep(COMMAND_SETTLE_SECONDS)
-                    state = await client.poll_state(
-                        include_device_info=self.cached_device_info is None,
-                        include_slow_counters=refresh_slow_counters,
-                    )
+                    did_write = await command(client)
+                    if optimistic_update is not None and self.data is not None:
+                        state = optimistic_update(self.data)
+                    else:
+                        if did_write is not False:
+                            await asyncio.sleep(COMMAND_SETTLE_SECONDS)
+                        state = await client.poll_state(
+                            include_device_info=self.cached_device_info is None,
+                            include_slow_counters=refresh_slow_counters,
+                        )
             except HomeAssistantError:
                 raise
             except (BleakError, DriEazError, TimeoutError) as err:
@@ -253,5 +284,6 @@ class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
                 ) from err
 
             merged = self._merge_state(state)
+            self._update_polling_cadence(merged)
             self.async_set_updated_data(merged)
             return merged
