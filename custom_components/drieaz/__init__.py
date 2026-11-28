@@ -11,6 +11,7 @@ from .const import (
     CONF_DEVICE_KIND,
     CONF_MODEL_NAME,
     CONF_SERIAL_NUMBER,
+    CONF_WIFI_MAC,
 )
 from .coordinator import DriEazCoordinator
 
@@ -40,6 +41,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DriEazConfigEntry) -> bo
         device_kind=device_kind,
         serial_number=entry.data.get(CONF_SERIAL_NUMBER),
         model_name=entry.data.get(CONF_MODEL_NAME),
+        wifi_mac_address=entry.data.get(CONF_WIFI_MAC),
     )
     entry.async_on_unload(coordinator.async_stop)
 

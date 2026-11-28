@@ -13,7 +13,7 @@ from . import DriEazConfigEntry
 from .ble import MANUFACTURER_ID
 from .const import CONF_SERIAL_NUMBER
 
-TO_REDACT = {CONF_ADDRESS, CONF_SERIAL_NUMBER, "ble_address"}
+TO_REDACT = {CONF_ADDRESS, CONF_SERIAL_NUMBER, "ble_address", "wifi_mac_address"}
 
 
 def _redact_manufacturer_data_hex(raw: bytes | None) -> str | None:

@@ -26,6 +26,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.drieaz.ble import (
@@ -99,15 +100,32 @@ async def test_setup_unload_and_entities(
     assert blower is not None
     assert blower.state == STATE_ON
 
-    # Diagnostics redacts address & serial_number and includes raw bitmasks
+    # Device registry registers both BLE and Wi-Fi MAC connections, and Wi-Fi MAC is persisted
+    dev_reg = dr.async_get(hass)
+    devices = dr.async_entries_for_config_entry(dev_reg, config_entry.entry_id)
+    assert len(devices) == 1
+    assert (dr.CONNECTION_NETWORK_MAC, "60:8a:10:e4:05:78") in devices[0].connections
+    assert (dr.CONNECTION_BLUETOOTH, "60:8A:10:E4:05:79") in devices[0].connections
+    assert config_entry.data["wifi_mac_address"] == "60:8A:10:E4:05:78"
+    assert mock_ble_client.read_wifi_mac.await_count == 1
+
+    # Diagnostics redacts address, serial_number & MACs and includes raw bitmasks
     diag = await async_get_config_entry_diagnostics(hass, config_entry)
     assert diag["entry"]["data"]["address"] == "**REDACTED**"
     assert diag["entry"]["data"]["serial_number"] == "**REDACTED**"
+    assert diag["entry"]["data"]["wifi_mac_address"] == "**REDACTED**"
     assert diag["device_info"]["firmware_version"] == "9.2.3"
     assert diag["raw_bitmasks"]["states_hex"] == "0x00c0"
     assert diag["raw_bitmasks"]["relays_hex"] == "0x01"
 
-    # Unload
+    # Unload and reload: Wi-Fi MAC is already in entry.data, so WifiStatus is not re-fetched
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.NOT_LOADED
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_ble_client.read_wifi_mac.await_count == 1
     assert await hass.config_entries.async_unload(config_entry.entry_id)
     await hass.async_block_till_done()
     assert config_entry.state is ConfigEntryState.NOT_LOADED

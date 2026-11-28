@@ -139,6 +139,21 @@ def decode_device_info(
     )
 
 
+def decode_wifi_mac_address(data: bytes) -> str | None:
+    """Decode the 6-byte WINC3400 Wi-Fi MAC address from WifiStatus (bytes 0..5).
+
+    Returns None if the MAC is unset (all zeros or all 0xFF).
+    """
+    if len(data) < 6:
+        raise ValueError(
+            f"Expected at least 6 bytes for WifiStatus MAC, got {len(data)}"
+        )
+    mac_bytes = data[0:6]
+    if mac_bytes in (b"\x00" * 6, b"\xff" * 6):
+        return None
+    return ":".join(f"{b:02X}" for b in mac_bytes)
+
+
 def decode_scaled_int16(data: bytes) -> float:
     """Decode a signed 16-bit little-endian fixed-point value (raw / 100.0)."""
     if len(data) != 2:

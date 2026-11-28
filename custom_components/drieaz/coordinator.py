@@ -26,10 +26,12 @@ from .ble import (
     DriEazAdvertisement,
     DriEazClient,
     DriEazError,
+    PowerType,
     parse_manufacturer_data,
 )
 from .const import (
     ACTIVE_SCAN_INTERVAL_SECONDS,
+    CONF_WIFI_MAC,
     DOMAIN,
     IDLE_SCAN_INTERVAL_SECONDS,
     SLOW_COUNTER_INTERVAL_SECONDS,
@@ -54,13 +56,16 @@ class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
         device_kind: DeviceKind,
         serial_number: str | None = None,
         model_name: str | None = None,
+        wifi_mac_address: str | None = None,
     ) -> None:
         """Initialize the Dri-Eaz coordinator."""
         self.address = address
         self.device_kind = device_kind
         self.serial_number = serial_number
         self.model_name = model_name
+        self.wifi_mac_address = wifi_mac_address
         self.cached_device_info: DeviceInfo | None = None
+        self.cached_power_type: PowerType | None = None
         self.last_advertisement: DriEazAdvertisement | None = None
         self.last_service_info: bluetooth.BluetoothServiceInfoBleak | None = None
         self._last_mfr_bytes: bytes | None = None
@@ -155,9 +160,14 @@ class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
     def device_info(self) -> dr.DeviceInfo:
         """Return Home Assistant device registry info."""
         info = self.cached_device_info
+        connections: set[tuple[str, str]] = {(dr.CONNECTION_BLUETOOTH, self.address)}
+        if self.wifi_mac_address:
+            connections.add(
+                (dr.CONNECTION_NETWORK_MAC, dr.format_mac(self.wifi_mac_address))
+            )
         return dr.DeviceInfo(
             identifiers={(DOMAIN, self.address)},
-            connections={(dr.CONNECTION_BLUETOOTH, self.address)},
+            connections=connections,
             manufacturer="Dri-Eaz",
             model=(info.model_name if info else None)
             or self.model_name
@@ -184,19 +194,40 @@ class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
         if self.update_interval != target:
             self.update_interval = target
 
+    async def _async_fetch_static_metadata(self, client: DriEazClient) -> None:
+        """Fetch one-time hardware metadata (DeviceInfo, PowerType, Wi-Fi MAC) if missing."""
+        if self.cached_device_info is None:
+            info = await client.read_device_info()
+            if info is not None:
+                self.cached_device_info = info
+                if self.serial_number is None:
+                    self.serial_number = info.serial_number
+                if self.model_name is None and info.model_name:
+                    self.model_name = info.model_name
+            self.cached_power_type = await client.read_power_type()
+
+        if self.wifi_mac_address is None:
+            wifi_mac = await client.read_wifi_mac()
+            if wifi_mac is not None:
+                self.wifi_mac_address = wifi_mac
+                if self.config_entry is not None:
+                    self.hass.config_entries.async_update_entry(
+                        self.config_entry,
+                        data={
+                            **self.config_entry.data,
+                            CONF_WIFI_MAC: wifi_mac,
+                        },
+                    )
+
     def _merge_state(self, state: DehumidifierState) -> DehumidifierState:
-        """Merge cached DeviceInfo and slow-changing counters into a new snapshot."""
+        """Merge cached metadata and slow-changing counters into a new snapshot."""
         prev = self.data
         updates: dict[str, Any] = {}
 
-        if state.device_info is not None:
-            self.cached_device_info = state.device_info
-            if self.serial_number is None:
-                self.serial_number = state.device_info.serial_number
-            if self.model_name is None and state.device_info.model_name:
-                self.model_name = state.device_info.model_name
-        elif self.cached_device_info is not None:
+        if state.device_info is None and self.cached_device_info is not None:
             updates["device_info"] = self.cached_device_info
+        if state.power_type is None and self.cached_power_type is not None:
+            updates["power_type"] = self.cached_power_type
 
         if prev is not None:
             for field in (
@@ -204,7 +235,6 @@ class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
                 "life_hours",
                 "filter_clean_hours",
                 "coil_clean_hours",
-                "power_type",
             ):
                 if getattr(state, field) is None:
                     prev_val = getattr(prev, field)
@@ -218,7 +248,6 @@ class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
         async with self._lock:
             try:
                 ble_device = self._get_ble_device()
-                include_info = self.cached_device_info is None
                 now = time.monotonic()
                 include_slow = (
                     self._last_slow_poll_monotonic is None
@@ -232,8 +261,8 @@ class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
                     ble_device_callback=self._get_ble_device,
                 )
                 async with client:
+                    await self._async_fetch_static_metadata(client)
                     state = await client.poll_state(
-                        include_device_info=include_info,
                         include_slow_counters=include_slow,
                     )
             except (BleakError, DriEazError, TimeoutError) as err:
@@ -272,8 +301,8 @@ class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
                     else:
                         if did_write is not False:
                             await asyncio.sleep(COMMAND_SETTLE_SECONDS)
+                        await self._async_fetch_static_metadata(client)
                         state = await client.poll_state(
-                            include_device_info=self.cached_device_info is None,
                             include_slow_counters=refresh_slow_counters,
                         )
             except HomeAssistantError:

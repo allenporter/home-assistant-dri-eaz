@@ -34,8 +34,6 @@ from .const import (
     CHAR_JOB_HOURS,
     CHAR_LIFE_HOURS,
     CHAR_OUTLET_GPP,
-    CHAR_OUTLET_RH,
-    CHAR_OUTLET_TEMP,
     CHAR_POWER_TYPE,
     CHAR_POWER_UNIT_TOGGLE,
     CHAR_PROCESS_RH,
@@ -45,8 +43,10 @@ from .const import (
     CHAR_RELAYS,
     CHAR_STATES,
     CHAR_TIME_DATA,
+    CHAR_WIFI_STATUS,
     DeviceKind,
     IconState,
+    PowerType,
 )
 from .models import DehumidifierState, DeviceInfo
 from .protocol import (
@@ -61,6 +61,7 @@ from .protocol import (
     decode_relays,
     decode_scaled_int16,
     decode_states,
+    decode_wifi_mac_address,
     encode_humidistat,
     encode_humidistat_setpoint,
     encode_job_hours_reset,
@@ -207,146 +208,115 @@ class DriEazClient:
             return None
         return bytes(await client.read_gatt_char(uuid))
 
+    async def _read_decoded[T](
+        self, uuid: str, decoder: Callable[[bytes], T]
+    ) -> T | None:
+        raw = await self._read_optional(uuid)
+        return decoder(raw) if raw else None
+
     async def read_device_info(self) -> DeviceInfo | None:
         """Read and decode the 48-byte DeviceInfo characteristic."""
-        raw = await self._read_optional(CHAR_DEVICE_INFO)
-        if raw is None:
+        return await self._read_decoded(
+            CHAR_DEVICE_INFO,
+            lambda raw: decode_device_info(raw, self._device_kind),
+        )
+
+    async def read_wifi_mac(self) -> str | None:
+        """Read the 6-byte WINC3400 Wi-Fi MAC address from WifiStatus."""
+        raw = await self._read_optional(CHAR_WIFI_STATUS)
+        if raw is None or len(raw) < 6:
             return None
-        return decode_device_info(raw, self._device_kind)
+        return decode_wifi_mac_address(raw)
+
+    async def read_power_type(self) -> PowerType | None:
+        """Read and decode the 1-byte PowerType characteristic."""
+        return await self._read_decoded(CHAR_POWER_TYPE, decode_power_type)
 
     async def read_power_state(self) -> DehumidifierState:
         """Read only the minimal state characteristics needed for power toggle checks."""
-        states = await self._read_optional(CHAR_STATES)
-        relays = await self._read_optional(CHAR_RELAYS)
-        icon_state = await self._read_optional(CHAR_ICON_STATE)
         return DehumidifierState(
-            states=decode_states(states) if states else None,
-            relays=decode_relays(relays) if relays else None,
-            icon_state=decode_icon_state(icon_state) if icon_state else None,
+            states=await self._read_decoded(CHAR_STATES, decode_states),
+            relays=await self._read_decoded(CHAR_RELAYS, decode_relays),
+            icon_state=await self._read_decoded(CHAR_ICON_STATE, decode_icon_state),
         )
 
     async def poll_state(
-        self,
-        *,
-        include_device_info: bool = True,
-        include_outlet_sensors: bool = False,
-        include_slow_counters: bool = True,
+        self, *, include_slow_counters: bool = False
     ) -> DehumidifierState:
-        """Poll dehumidifier telemetry and state characteristics."""
-        device_info = await self.read_device_info() if include_device_info else None
-        power_type = (
-            await self._read_optional(CHAR_POWER_TYPE) if include_device_info else None
-        )
+        """Poll live dehumidifier telemetry and state characteristics."""
+        states = await self._read_decoded(CHAR_STATES, decode_states)
+        relays = await self._read_decoded(CHAR_RELAYS, decode_relays)
+        icon_state = await self._read_decoded(CHAR_ICON_STATE, decode_icon_state)
 
-        # Read core state bitfields first so we can skip zero-in-idle characteristics
-        states_raw = await self._read_optional(CHAR_STATES)
-        relays_raw = await self._read_optional(CHAR_RELAYS)
-        icon_state_raw = await self._read_optional(CHAR_ICON_STATE)
-
-        states = decode_states(states_raw) if states_raw else None
-        relays = decode_relays(relays_raw) if relays_raw else None
-        icon_state = decode_icon_state(icon_state_raw) if icon_state_raw else None
-
-        inlet_temp = await self._read_optional(CHAR_INLET_TEMP)
-        inlet_rh = await self._read_optional(CHAR_INLET_RH)
-        inlet_gpp = await self._read_optional(CHAR_INLET_GPP)
-        outlet_temp = (
-            await self._read_optional(CHAR_OUTLET_TEMP)
-            if include_outlet_sensors
-            else None
-        )
-        outlet_rh = (
-            await self._read_optional(CHAR_OUTLET_RH)
-            if include_outlet_sensors
-            else None
-        )
-        outlet_gpp = await self._read_optional(CHAR_OUTLET_GPP)
-        process_temp = await self._read_optional(CHAR_PROCESS_TEMP)
-        process_rh = await self._read_optional(CHAR_PROCESS_RH)
-
-        if relays is not None and not (
+        relays_idle = relays is not None and not (
             relays.compressor or relays.blower or relays.blower_high
-        ):
-            amps_val: float | None = 0.0
-        else:
-            amps_raw = await self._read_optional(CHAR_AMPS)
-            amps_val = decode_scaled_int16(amps_raw) if amps_raw else None
-
-        job_hours = (
-            await self._read_optional(CHAR_JOB_HOURS) if include_slow_counters else None
         )
-        life_hours = (
-            await self._read_optional(CHAR_LIFE_HOURS)
-            if include_slow_counters
-            else None
-        )
-        filter_clean = (
-            await self._read_optional(CHAR_FILTER_CLEAN)
-            if include_slow_counters
-            else None
-        )
-        coil_clean = (
-            await self._read_optional(CHAR_COIL_CLEAN)
-            if include_slow_counters
-            else None
-        )
-        humidistat = await self._read_optional(CHAR_HUMIDISTAT)
-        setpoint = await self._read_optional(CHAR_HUMIDISTAT_SETPOINT)
-
-        if icon_state == IconState.NO_ICON:
-            icon_countdown_val: int | None = 0
-        else:
-            icon_countdown_raw = await self._read_optional(CHAR_ICON_COUNTDOWN)
-            icon_countdown_val = (
-                decode_int16(icon_countdown_raw) if icon_countdown_raw else None
-            )
-
-        if (
+        pump_idle = (
             states is not None
             and not states.water_removal
             and relays is not None
             and not relays.pump
-        ):
-            purge_countdown_val: int | None = 0
-        else:
-            purge_countdown_raw = await self._read_optional(CHAR_PURGE_COUNTDOWN)
-            purge_countdown_val = (
-                decode_int16(purge_countdown_raw) if purge_countdown_raw else None
-            )
+        )
 
         return DehumidifierState(
-            device_info=device_info,
-            inlet_temp_c=decode_scaled_int16(inlet_temp) if inlet_temp else None,
-            inlet_rh=decode_scaled_int16(inlet_rh) if inlet_rh else None,
-            inlet_gpp=(
-                decode_moisture_ratio(inlet_gpp, self._device_kind)
-                if inlet_gpp
-                else None
-            ),
-            outlet_temp_c=decode_scaled_int16(outlet_temp) if outlet_temp else None,
-            outlet_rh=decode_scaled_int16(outlet_rh) if outlet_rh else None,
-            outlet_gpp=(
-                decode_moisture_ratio(outlet_gpp, self._device_kind)
-                if outlet_gpp
-                else None
-            ),
-            process_temp_c=decode_scaled_int16(process_temp) if process_temp else None,
-            process_rh=decode_scaled_int16(process_rh) if process_rh else None,
-            amps=amps_val,
-            job_hours=decode_int16(job_hours) if job_hours else None,
-            life_hours=decode_int16(life_hours) if life_hours else None,
-            filter_clean_hours=decode_int16(filter_clean) if filter_clean else None,
-            coil_clean_hours=decode_int16(coil_clean) if coil_clean else None,
-            humidistat_enabled=decode_humidistat(humidistat) if humidistat else None,
-            humidistat_setpoint=(
-                decode_humidistat_setpoint(setpoint) if setpoint else None
-            ),
             states=states,
             relays=relays,
             icon_state=icon_state,
-            icon_countdown=icon_countdown_val,
-            purge_countdown=purge_countdown_val,
-            power_type=decode_power_type(power_type) if power_type else None,
+            inlet_temp_c=await self._read_decoded(CHAR_INLET_TEMP, decode_scaled_int16),
+            inlet_rh=await self._read_decoded(CHAR_INLET_RH, decode_scaled_int16),
+            inlet_gpp=await self._read_decoded(
+                CHAR_INLET_GPP,
+                lambda raw: decode_moisture_ratio(raw, self._device_kind),
+            ),
+            outlet_gpp=await self._read_decoded(
+                CHAR_OUTLET_GPP,
+                lambda raw: decode_moisture_ratio(raw, self._device_kind),
+            ),
+            process_temp_c=await self._read_decoded(
+                CHAR_PROCESS_TEMP, decode_scaled_int16
+            ),
+            process_rh=await self._read_decoded(CHAR_PROCESS_RH, decode_scaled_int16),
+            amps=(
+                0.0
+                if relays_idle
+                else await self._read_decoded(CHAR_AMPS, decode_scaled_int16)
+            ),
+            humidistat_enabled=await self._read_decoded(
+                CHAR_HUMIDISTAT, decode_humidistat
+            ),
+            humidistat_setpoint=await self._read_decoded(
+                CHAR_HUMIDISTAT_SETPOINT, decode_humidistat_setpoint
+            ),
+            icon_countdown=(
+                0
+                if icon_state == IconState.NO_ICON
+                else await self._read_decoded(CHAR_ICON_COUNTDOWN, decode_int16)
+            ),
+            purge_countdown=(
+                0
+                if pump_idle
+                else await self._read_decoded(CHAR_PURGE_COUNTDOWN, decode_int16)
+            ),
+            job_hours=(
+                await self._read_decoded(CHAR_JOB_HOURS, decode_int16)
+                if include_slow_counters
+                else None
+            ),
+            life_hours=(
+                await self._read_decoded(CHAR_LIFE_HOURS, decode_int16)
+                if include_slow_counters
+                else None
+            ),
+            filter_clean_hours=(
+                await self._read_decoded(CHAR_FILTER_CLEAN, decode_int16)
+                if include_slow_counters
+                else None
+            ),
+            coil_clean_hours=(
+                await self._read_decoded(CHAR_COIL_CLEAN, decode_int16)
+                if include_slow_counters
+                else None
+            ),
         )
 
     async def toggle_power(self) -> None:

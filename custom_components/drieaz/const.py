@@ -7,6 +7,7 @@ DOMAIN = "drieaz"
 CONF_DEVICE_KIND = "device_kind"
 CONF_MODEL_NAME = "model_name"
 CONF_SERIAL_NUMBER = "serial_number"
+CONF_WIFI_MAC = "wifi_mac_address"
 
 # Polling cadence while the dehumidifier is running: fast enough to track
 # temperature/RH/drying cycles without monopolizing ESPHome BLE proxy slots.
