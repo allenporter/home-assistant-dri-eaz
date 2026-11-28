@@ -1,0 +1,11 @@
+{
+  "domain": "drieaz",
+  "name": "Dri-Eaz",
+  "codeowners": ["@allenporter"],
+  "config_flow": true,
+  "documentation": "https://github.com/allenporter/home-assistant-dri-eaz",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/allenporter/home-assistant-dri-eaz/issues",
+  "version": "0.0.1"
+}

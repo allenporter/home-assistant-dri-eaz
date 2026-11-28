@@ -1,0 +1,20 @@
+{
+  "template": "https://github.com/allenporter/cookiecutter-home-assistant-custom-component",
+  "commit": "b6c58f10b322e1ae27246ae02124f0b420dac479",
+  "checkout": null,
+  "context": {
+    "cookiecutter": {
+      "full_name": "Allen Porter",
+      "email": "allen.porter@gmail.com",
+      "github_username": "allenporter",
+      "project_name": "dri-eaz",
+      "domain": "drieaz",
+      "name": "Dri-Eaz",
+      "description": "Home Assistant custom integration for local Bluetooth (BLE) monitoring and control of Dri-Eaz / Legend Brands dehumidifiers and air scrubbers.",
+      "version": "0.0.1",
+      "_template": "https://github.com/allenporter/cookiecutter-home-assistant-custom-component",
+      "_commit": "b6c58f10b322e1ae27246ae02124f0b420dac479"
+    }
+  },
+  "directory": null
+}
