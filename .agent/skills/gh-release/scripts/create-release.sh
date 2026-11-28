@@ -23,8 +23,8 @@ if ! command -v gh &> /dev/null; then
     exit 1
 fi
 
-MANIFEST_FILES=$(find . -name "manifest.json")
-NUM_FILES=$(echo "$MANIFEST_FILES" | wc -l)
+MANIFEST_FILES=$(find custom_components -name "manifest.json")
+NUM_FILES=$(echo "$MANIFEST_FILES" | grep -c . || true)
 
 if [ "$NUM_FILES" -eq 0 ]; then
     echo "Error: No manifest.json found."
@@ -38,7 +38,7 @@ fi
 MANIFEST_PATH=$MANIFEST_FILES
 
 # Using python to update the json file to avoid issues with sed
-python -c "import json; data = json.load(open('$MANIFEST_PATH')); data['version'] = '$VERSION'; json.dump(data, open('$MANIFEST_PATH', 'w'), indent=2)"
+python -c "import json; p='$MANIFEST_PATH'; data = json.load(open(p)); data['version'] = '$VERSION'; open(p, 'w').write(json.dumps(data, indent=2) + '\n')"
 
 git add "$MANIFEST_PATH"
 git commit -m "chore(release): $VERSION"
