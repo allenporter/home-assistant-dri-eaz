@@ -39,7 +39,6 @@ class DriEazHumidifier(DriEazEntity, HumidifierEntity):
 
     _attr_device_class = HumidifierDeviceClass.DEHUMIDIFIER
     _attr_supported_features = HumidifierEntityFeature.MODES
-    _attr_available_modes = [MODE_HUMIDISTAT, MODE_CONTINUOUS]
     _attr_min_humidity = MIN_HUMIDITY
     _attr_max_humidity = MAX_HUMIDITY
     _attr_name = None
@@ -48,6 +47,7 @@ class DriEazHumidifier(DriEazEntity, HumidifierEntity):
     def __init__(self, coordinator: DriEazCoordinator) -> None:
         """Initialize the dehumidifier entity."""
         super().__init__(coordinator, "dehumidifier")
+        self._attr_available_modes = [MODE_HUMIDISTAT, MODE_CONTINUOUS]
         self._update_attrs()
 
     def _update_attrs(self) -> None:
@@ -107,7 +107,7 @@ class DriEazHumidifier(DriEazEntity, HumidifierEntity):
 
     async def async_set_humidity(self, humidity: int) -> None:
         """Set the target relative humidity percentage."""
-        clamped = max(MIN_HUMIDITY, min(MAX_HUMIDITY, int(round(humidity))))
+        clamped = max(MIN_HUMIDITY, min(MAX_HUMIDITY, humidity))
 
         async def _cmd(client: DriEazClient) -> None:
             await client.set_humidistat_setpoint(clamped)

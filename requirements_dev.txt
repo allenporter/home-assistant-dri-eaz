@@ -1,12 +1,12 @@
 # Generic python dependencies
-pip==24.3.1
-pre-commit==4.0.1
-ruff==0.8.1
-ty==0.0.99
+pip==26.3
+pre-commit==4.7.0
+ruff==0.17.6
+ty==0.0.112
 
 
 # Home Assistant testing dependencies
-pytest-homeassistant-custom-component==0.13.346
+pytest-homeassistant-custom-component==0.13.375
 syrupy>=4.6.1
 
 # Component dependencies

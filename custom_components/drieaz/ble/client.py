@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+from typing import Self
 
 from bleak import BleakClient
 from bleak.backends.characteristic import BleakGATTCharacteristic
@@ -107,11 +107,11 @@ class DriEazClient:
     def is_calibrated(self) -> bool:
         return self._calibrated and self.is_connected
 
-    async def __aenter__(self) -> DriEazClient:
+    async def __aenter__(self) -> Self:
         await self.connect()
         return self
 
-    async def __aexit__(self, *_exc: Any) -> None:
+    async def __aexit__(self, *_exc: object) -> None:
         await self.disconnect()
 
     async def connect(self, *, calibrate: bool = True) -> None:
@@ -181,7 +181,7 @@ class DriEazClient:
         finally:
             try:
                 await client.stop_notify(CHAR_CALIBRATE)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 _LOGGER.debug("Failed to stop notify on Calibrate", exc_info=True)
 
     async def _read_optional(self, uuid: str) -> bytes | None:

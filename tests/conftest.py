@@ -5,15 +5,13 @@ from __future__ import annotations
 from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
-import pytest
-
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import format_mac
-
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.drieaz.ble import (
@@ -26,7 +24,6 @@ from custom_components.drieaz.ble import (
     HumidistatState,
     IconState,
 )
-
 from custom_components.drieaz.const import (
     CONF_DEVICE_KIND,
     CONF_MODEL_NAME,
@@ -121,14 +118,14 @@ def make_revolution_state(
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(
     enable_custom_integrations: None,
-) -> Generator[None, None, None]:
+) -> Generator[None]:
     """Enable custom integrations in Home Assistant tests."""
     _ = enable_custom_integrations
     yield
 
 
 @pytest.fixture(name="mock_ble_client")
-def fixture_mock_ble_client() -> Generator[MagicMock, None, None]:
+def fixture_mock_ble_client() -> Generator[MagicMock]:
     """Mock DriEazClient and Home Assistant bluetooth helpers."""
     state = make_revolution_state()
     client_instance = MagicMock()

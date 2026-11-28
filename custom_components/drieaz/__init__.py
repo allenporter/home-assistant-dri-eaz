@@ -7,7 +7,6 @@ from homeassistant.const import CONF_ADDRESS, Platform
 from homeassistant.core import HomeAssistant
 
 from .ble import DeviceKind
-
 from .const import (
     CONF_DEVICE_KIND,
     CONF_MODEL_NAME,

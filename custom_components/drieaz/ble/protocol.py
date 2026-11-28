@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from enum import IntEnum
 import hashlib
 import struct
-from typing import TypeVar
+from enum import IntEnum
 
 from .const import (
     ADVERTISEMENT_STATUS_UNSET,
@@ -29,10 +28,10 @@ from .models import (
     JobDataReport,
 )
 
-_EnumT = TypeVar("_EnumT", bound=IntEnum)
 
-
-def _safe_enum(enum_cls: type[_EnumT], value: int, fallback: _EnumT) -> _EnumT:
+def _safe_enum[EnumT: IntEnum](
+    enum_cls: type[EnumT], value: int, fallback: EnumT
+) -> EnumT:
     try:
         return enum_cls(value)
     except ValueError:

@@ -4,21 +4,23 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from bleak import BleakError
 import pytest
-
-from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
+from bleak import BleakError
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
+from homeassistant.components.button import SERVICE_PRESS
 from homeassistant.components.humidifier import (
     ATTR_ACTION,
     ATTR_CURRENT_HUMIDITY,
     ATTR_HUMIDITY,
     ATTR_MODE,
-    DOMAIN as HUMIDIFIER_DOMAIN,
     SERVICE_SET_HUMIDITY,
     SERVICE_SET_MODE,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     HumidifierAction,
+)
+from homeassistant.components.humidifier import (
+    DOMAIN as HUMIDIFIER_DOMAIN,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, STATE_ON
@@ -27,7 +29,6 @@ from homeassistant.exceptions import HomeAssistantError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.drieaz.ble import BleAppState
-
 from custom_components.drieaz.const import MODE_CONTINUOUS, MODE_HUMIDISTAT
 from custom_components.drieaz.diagnostics import async_get_config_entry_diagnostics
 
