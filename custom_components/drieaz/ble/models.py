@@ -99,23 +99,16 @@ class DehumidifierState:
 
     @property
     def is_running(self) -> bool:
-        """Return True if the unit is actively running (non-idle)."""
+        """Return True if the unit is powered on / actively running."""
         if self.states is not None:
-            return self.states.ble_app_state not in (
-                BleAppState.INIT,
-                BleAppState.IDLE,
-            )
+            return self.states.unit_drying
         if self.relays is not None:
-            return (
-                self.relays.blower or self.relays.blower_high or self.relays.compressor
-            )
+            return self.relays.blower or self.relays.compressor
         return False
 
     @property
     def is_drying(self) -> bool:
         """Return True if the compressor/drying cycle is active."""
-        if self.states is not None and self.states.unit_drying:
-            return True
         if self.relays is not None and self.relays.compressor:
             return True
-        return False
+        return self.icon_state == IconState.DRYING

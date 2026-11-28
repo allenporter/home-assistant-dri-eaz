@@ -21,7 +21,7 @@ from homeassistant.components.humidifier import (
     HumidifierAction,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON
+from homeassistant.const import ATTR_ENTITY_ID, STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -69,7 +69,7 @@ async def test_setup_unload_and_entities(
     # Key binary sensors
     drying = hass.states.get("binary_sensor.dri_eaz_revolution_078842_drying")
     assert drying is not None
-    assert drying.state == STATE_OFF
+    assert drying.state == STATE_ON
 
     blower = hass.states.get("binary_sensor.dri_eaz_revolution_078842_blower")
     assert blower is not None
@@ -134,10 +134,10 @@ async def test_humidifier_commands_and_toggle_guards(
     )
     mock_ble_client.set_humidistat.assert_awaited_once_with(False)
 
-    # When unit is idle, turn_on SHOULD send toggle_power
+    # When unit is in standby (unit_drying=False), turn_on SHOULD send toggle_power
     mock_ble_client.toggle_power.reset_mock()
     mock_ble_client.poll_state.return_value = make_revolution_state(
-        ble_app_state=BleAppState.IDLE
+        unit_drying=False, ble_app_state=BleAppState.RUNNING
     )
     await hass.services.async_call(
         HUMIDIFIER_DOMAIN,

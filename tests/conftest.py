@@ -64,8 +64,8 @@ REVOLUTION_SERVICE_INFO = BluetoothServiceInfoBleak(
 
 def make_revolution_state(
     *,
-    ble_app_state: BleAppState = BleAppState.RUNNING,
-    unit_drying: bool = False,
+    ble_app_state: BleAppState = BleAppState.DEFROST_WAIT,
+    unit_drying: bool = True,
     compressor: bool = False,
     humidistat_enabled: bool = True,
     humidistat_setpoint: int = 45,
