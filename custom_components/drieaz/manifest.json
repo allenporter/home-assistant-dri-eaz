@@ -1,11 +1,31 @@
 {
   "domain": "drieaz",
   "name": "Dri-Eaz",
+  "bluetooth": [
+    {
+      "service_uuid": "9a8a9363-635d-9ba2-3843-42039163d01d",
+      "connectable": true
+    },
+    {
+      "service_uuid": "1efbd3de-eed9-4092-9afc-664d6507d6e1",
+      "connectable": true
+    },
+    {
+      "service_uuid": "64e33819-6435-471c-9f10-8e62edd66eac",
+      "connectable": true
+    },
+    {
+      "service_uuid": "b0ec3639-6d95-44fd-a0f3-083f127249bd",
+      "connectable": true
+    }
+  ],
   "codeowners": ["@allenporter"],
   "config_flow": true,
+  "dependencies": ["bluetooth_adapters"],
   "documentation": "https://github.com/allenporter/home-assistant-dri-eaz",
-  "integration_type": "service",
-  "iot_class": "calculated",
+  "integration_type": "device",
+  "iot_class": "local_polling",
   "issue_tracker": "https://github.com/allenporter/home-assistant-dri-eaz/issues",
-  "version": "0.0.1"
+  "requirements": [],
+  "version": "0.1.0"
 }

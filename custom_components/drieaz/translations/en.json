@@ -1,3 +1,82 @@
 {
-  "title": "Dri-Eaz"
+  "config": {
+    "step": {
+      "bluetooth_confirm": {
+        "description": "Do you want to set up {name}?"
+      },
+      "user": {
+        "description": "Select a discovered Dri-Eaz dehumidifier to set up.",
+        "data": {
+          "address": "Device"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Device is already configured",
+      "no_devices_found": "No Dri-Eaz dehumidifiers found via Bluetooth"
+    }
+  },
+  "entity": {
+    "humidifier": {
+      "dehumidifier": {
+        "state_attributes": {
+          "mode": {
+            "state": {
+              "humidistat": "Humidistat",
+              "continuous": "Continuous"
+            }
+          }
+        }
+      }
+    },
+    "sensor": {
+      "inlet_temperature": { "name": "Inlet temperature" },
+      "inlet_humidity": { "name": "Inlet humidity" },
+      "process_temperature": { "name": "Exhaust temperature" },
+      "process_humidity": { "name": "Exhaust humidity" },
+      "inlet_moisture": { "name": "Inlet moisture ratio" },
+      "outlet_moisture": { "name": "Outlet moisture ratio" },
+      "outlet_temperature": { "name": "Outlet temperature" },
+      "outlet_humidity": { "name": "Outlet humidity" },
+      "amps": { "name": "Current" },
+      "icon_state": {
+        "name": "Operating state",
+        "state": {
+          "no_icon": "Idle",
+          "drying": "Drying",
+          "compressor_delay": "Compressor delay",
+          "defrost": "Defrosting",
+          "droplets": "Water removal",
+          "wait": "Waiting"
+        }
+      },
+      "humidistat_state": {
+        "name": "Humidistat state",
+        "state": {
+          "idle": "Idle",
+          "warmup": "Warmup",
+          "running": "Running",
+          "cooldown": "Cooldown",
+          "compressor_wait": "Compressor wait"
+        }
+      },
+      "job_hours": { "name": "Job hours" },
+      "life_hours": { "name": "Life hours" },
+      "filter_clean_hours": { "name": "Filter service hours" },
+      "coil_clean_hours": { "name": "Coil service hours" },
+      "purge_countdown": { "name": "Purge countdown" }
+    },
+    "binary_sensor": {
+      "drying": { "name": "Drying" },
+      "defrost": { "name": "Defrosting" },
+      "water_removal": { "name": "Water removal" },
+      "compressor": { "name": "Compressor" },
+      "blower": { "name": "Blower" },
+      "blower_high": { "name": "Blower high speed" }
+    },
+    "button": {
+      "purge": { "name": "Purge pump" },
+      "reset_job_hours": { "name": "Reset job hours" }
+    }
+  }
 }

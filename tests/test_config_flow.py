@@ -1,62 +1,109 @@
-"""Tests for the config flow."""
+"""Tests for the Dri-Eaz config flow."""
+
+from __future__ import annotations
 
 from unittest.mock import patch
 
-
-from homeassistant import config_entries
-from homeassistant.const import (
-    CONF_DEVICE_ID,
-)
+from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
+from homeassistant.config_entries import SOURCE_BLUETOOTH, SOURCE_USER
+from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import device_registry as dr
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from custom_components.drieaz.const import (
+    CONF_DEVICE_KIND,
+    CONF_MODEL_NAME,
+    CONF_SERIAL_NUMBER,
+    DOMAIN,
+)
 
-from custom_components.drieaz.const import DOMAIN
+from .conftest import REVOLUTION_SERVICE_INFO, TEST_ADDRESS
 
 
-async def test_select_device(
-    hass: HomeAssistant,
-    zwave_device_id: str,
-) -> None:
-    """Test selecting a device in the configuration flow."""
-    # Create a mock zwave_js config entry to link the device to
-    zwave_entry = MockConfigEntry(
-        domain="zwave_js",
-        data={},
-    )
-    zwave_entry.add_to_hass(hass)
-
-    # Create a device in the registry so that it can be found by config_flow
-    device_registry = dr.async_get(hass)
-    device_entry = device_registry.async_get_or_create(
-        config_entry_id=zwave_entry.entry_id,
-        identifiers={("zwave_js", zwave_device_id)},
-        name="Device name",
-    )
-
+async def test_bluetooth_discovery_flow(hass: HomeAssistant) -> None:
+    """Test Bluetooth auto-discovery and confirmation."""
     result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
+        DOMAIN,
+        context={"source": SOURCE_BLUETOOTH},
+        data=REVOLUTION_SERVICE_INFO,
     )
-    assert result.get("type") is FlowResultType.FORM
-    assert result.get("errors") is None
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "bluetooth_confirm"
 
     with patch(
-        f"custom_components.{DOMAIN}.async_setup_entry", return_value=True
+        "custom_components.drieaz.async_setup_entry", return_value=True
     ) as mock_setup:
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {
-                CONF_DEVICE_ID: device_entry.id,
-            },
+        result2 = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={}
         )
-        await hass.async_block_till_done()
 
-    assert result.get("type") is FlowResultType.CREATE_ENTRY
-    assert result.get("title") == "Device name"
-    assert result.get("data") == {}
-    assert result.get("options") == {
-        CONF_DEVICE_ID: device_entry.id,
+    assert result2["type"] is FlowResultType.CREATE_ENTRY
+    assert result2["title"] == "Dri-Eaz Revolution (078842)"
+    assert result2["data"] == {
+        CONF_ADDRESS: TEST_ADDRESS,
+        CONF_DEVICE_KIND: "DehuRA6M4",
+        CONF_MODEL_NAME: "Revolution",
+        CONF_SERIAL_NUMBER: "078842",
     }
-    assert len(mock_setup.mock_calls) == 1
+    assert mock_setup.call_count == 1
+
+
+async def test_user_flow_select_discovered_device(hass: HomeAssistant) -> None:
+    """Test manual user flow with a discovered Dri-Eaz device."""
+    with patch(
+        "custom_components.drieaz.config_flow.async_discovered_service_info",
+        return_value=[REVOLUTION_SERVICE_INFO],
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "user"
+
+        with patch("custom_components.drieaz.async_setup_entry", return_value=True):
+            result2 = await hass.config_entries.flow.async_configure(
+                result["flow_id"], user_input={CONF_ADDRESS: TEST_ADDRESS}
+            )
+
+    assert result2["type"] is FlowResultType.CREATE_ENTRY
+    assert result2["title"] == "Dri-Eaz Revolution (078842)"
+
+
+async def test_user_flow_ignores_hepa_scrubber(hass: HomeAssistant) -> None:
+    """Test HEPA air scrubbers sharing manufacturer ID 0x6789 are ignored."""
+    hepa_info = BluetoothServiceInfoBleak(
+        name="HEPA700",
+        address="AA:BB:CC:DD:EE:FF",
+        rssi=-60,
+        manufacturer_data={0x6789: bytes.fromhex("12 34 56 00 00 00")},
+        service_data={},
+        service_uuids=["79222ba8-7d08-11eb-9439-0242ac130002"],
+        source="A0:76:4E:F1:DD:7E",
+        device=REVOLUTION_SERVICE_INFO.device,
+        advertisement=REVOLUTION_SERVICE_INFO.advertisement,
+        connectable=True,
+        time=0.0,
+        tx_power=None,
+    )
+    with patch(
+        "custom_components.drieaz.config_flow.async_discovered_service_info",
+        return_value=[hepa_info],
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_devices_found"
+
+
+async def test_user_flow_no_devices_found(hass: HomeAssistant) -> None:
+    """Test user flow aborts when no Dri-Eaz devices are discovered."""
+    with patch(
+        "custom_components.drieaz.config_flow.async_discovered_service_info",
+        return_value=[],
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_devices_found"

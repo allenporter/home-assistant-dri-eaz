@@ -1,12 +1,182 @@
-"""Tests for the drieaz component."""
+"""Tests for Dri-Eaz integration setup, entities, commands, and diagnostics."""
 
+from __future__ import annotations
+
+from unittest.mock import MagicMock
+
+from bleak import BleakError
 import pytest
 
-from pytest_homeassistant_custom_component.common import (
-    MockConfigEntry,
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
+from homeassistant.components.humidifier import (
+    ATTR_ACTION,
+    ATTR_CURRENT_HUMIDITY,
+    ATTR_HUMIDITY,
+    ATTR_MODE,
+    DOMAIN as HUMIDIFIER_DOMAIN,
+    SERVICE_SET_HUMIDITY,
+    SERVICE_SET_MODE,
+    SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
+    HumidifierAction,
 )
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.drieaz.ble import BleAppState
+
+from custom_components.drieaz.const import MODE_CONTINUOUS, MODE_HUMIDISTAT
+from custom_components.drieaz.diagnostics import async_get_config_entry_diagnostics
+
+from .conftest import make_revolution_state
 
 
-@pytest.fixture(autouse=True)
-def mock_setup_integration(config_entry: MockConfigEntry) -> None:
-    """Setup the integration"""
+async def test_setup_unload_and_entities(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_ble_client: MagicMock,
+) -> None:
+    """Test full integration setup, entity states, and clean unload."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    # Humidifier entity
+    hum = hass.states.get("humidifier.dri_eaz_revolution_078842")
+    assert hum is not None
+    assert hum.state == STATE_ON
+    assert hum.attributes[ATTR_ACTION] == HumidifierAction.IDLE
+    assert hum.attributes[ATTR_CURRENT_HUMIDITY] == 48
+    assert hum.attributes[ATTR_HUMIDITY] == 45
+    assert hum.attributes[ATTR_MODE] == MODE_HUMIDISTAT
+
+    # Key sensors
+    inlet_temp = hass.states.get("sensor.dri_eaz_revolution_078842_inlet_temperature")
+    assert inlet_temp is not None
+    assert float(inlet_temp.state) == 23.61
+
+    inlet_rh = hass.states.get("sensor.dri_eaz_revolution_078842_inlet_humidity")
+    assert inlet_rh is not None
+    assert float(inlet_rh.state) == 47.83
+
+    job_hours = hass.states.get("sensor.dri_eaz_revolution_078842_job_hours")
+    assert job_hours is not None
+    assert int(job_hours.state) == 1
+
+    # Key binary sensors
+    drying = hass.states.get("binary_sensor.dri_eaz_revolution_078842_drying")
+    assert drying is not None
+    assert drying.state == STATE_OFF
+
+    blower = hass.states.get("binary_sensor.dri_eaz_revolution_078842_blower")
+    assert blower is not None
+    assert blower.state == STATE_ON
+
+    # Diagnostics redacts address & serial_number
+    diag = await async_get_config_entry_diagnostics(hass, config_entry)
+    assert diag["entry"]["data"]["address"] == "**REDACTED**"
+    assert diag["entry"]["data"]["serial_number"] == "**REDACTED**"
+    assert diag["device_info"]["firmware_version"] == "9.2.3"
+
+    # Unload
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_humidifier_commands_and_toggle_guards(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_ble_client: MagicMock,
+) -> None:
+    """Test humidifier setpoint, mode, and state-guarded power toggle commands."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = "humidifier.dri_eaz_revolution_078842"
+
+    # Unit is already running -> turn_on should NOT send toggle_power
+    await hass.services.async_call(
+        HUMIDIFIER_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    mock_ble_client.toggle_power.assert_not_called()
+
+    # Unit is running -> turn_off SHOULD send toggle_power
+    await hass.services.async_call(
+        HUMIDIFIER_DOMAIN,
+        SERVICE_TURN_OFF,
+        {ATTR_ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    mock_ble_client.toggle_power.assert_awaited_once()
+
+    # Set target humidity
+    await hass.services.async_call(
+        HUMIDIFIER_DOMAIN,
+        SERVICE_SET_HUMIDITY,
+        {ATTR_ENTITY_ID: entity_id, ATTR_HUMIDITY: 50},
+        blocking=True,
+    )
+    mock_ble_client.set_humidistat_setpoint.assert_awaited_once_with(50)
+
+    # Switch to continuous mode
+    await hass.services.async_call(
+        HUMIDIFIER_DOMAIN,
+        SERVICE_SET_MODE,
+        {ATTR_ENTITY_ID: entity_id, ATTR_MODE: MODE_CONTINUOUS},
+        blocking=True,
+    )
+    mock_ble_client.set_humidistat.assert_awaited_once_with(False)
+
+    # When unit is idle, turn_on SHOULD send toggle_power
+    mock_ble_client.toggle_power.reset_mock()
+    mock_ble_client.poll_state.return_value = make_revolution_state(
+        ble_app_state=BleAppState.IDLE
+    )
+    await hass.services.async_call(
+        HUMIDIFIER_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    mock_ble_client.toggle_power.assert_awaited_once()
+
+
+async def test_button_presses_and_command_error(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_ble_client: MagicMock,
+) -> None:
+    """Test purge button, cached device_info preservation, and HomeAssistantError on failure."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    # Reset job hours is disabled by default to prevent accidental taps
+    assert hass.states.get("button.dri_eaz_revolution_078842_reset_job_hours") is None
+
+    # Simulate poll_state returning device_info=None after command
+    mock_ble_client.poll_state.return_value = make_revolution_state()
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        SERVICE_PRESS,
+        {ATTR_ENTITY_ID: "button.dri_eaz_revolution_078842_purge_pump"},
+        blocking=True,
+    )
+    mock_ble_client.toggle_purge.assert_awaited_once()
+    assert config_entry.runtime_data.data.device_info is not None
+
+    # Failed BLE command must raise HomeAssistantError (not UpdateFailed)
+    mock_ble_client.toggle_purge.side_effect = BleakError("Link lost")
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            SERVICE_PRESS,
+            {ATTR_ENTITY_ID: "button.dri_eaz_revolution_078842_purge_pump"},
+            blocking=True,
+        )
