@@ -34,7 +34,7 @@ OPTIONS_FLOW = {
 }
 
 
-class Dri-EazConfigFlowHandler(SchemaConfigFlowHandler, domain=DOMAIN):
+class DriEazConfigFlowHandler(SchemaConfigFlowHandler, domain=DOMAIN):
     """Handle a config flow for Switch as X."""
 
     config_flow = CONFIG_FLOW
