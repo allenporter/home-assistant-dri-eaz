@@ -32,7 +32,7 @@ from .const import DEFAULT_SCAN_INTERVAL_SECONDS, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
-COMMAND_SETTLE_SECONDS = 0.25
+COMMAND_SETTLE_SECONDS = 1.5
 
 
 class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):

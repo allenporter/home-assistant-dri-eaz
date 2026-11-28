@@ -100,10 +100,10 @@ class DehumidifierState:
     @property
     def is_running(self) -> bool:
         """Return True if the unit is powered on / actively running."""
-        if self.states is not None:
-            return self.states.unit_drying
-        if self.relays is not None:
-            return self.relays.blower or self.relays.compressor
+        if self.states is not None and self.states.unit_drying:
+            return True
+        if self.relays is not None and (self.relays.blower or self.relays.compressor):
+            return True
         return False
 
     @property
