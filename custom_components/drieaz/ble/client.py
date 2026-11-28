@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from datetime import datetime
 from typing import Self
 
 from bleak import BleakClient
@@ -33,6 +35,7 @@ from .const import (
     CHAR_OUTLET_GPP,
     CHAR_OUTLET_RH,
     CHAR_OUTLET_TEMP,
+    CHAR_POWER_TYPE,
     CHAR_POWER_UNIT_TOGGLE,
     CHAR_PROCESS_RH,
     CHAR_PROCESS_TEMP,
@@ -40,6 +43,7 @@ from .const import (
     CHAR_PURGE_UNIT_TOGGLE,
     CHAR_RELAYS,
     CHAR_STATES,
+    CHAR_TIME_DATA,
     DeviceKind,
 )
 from .models import DehumidifierState, DeviceInfo
@@ -50,6 +54,8 @@ from .protocol import (
     decode_humidistat_setpoint,
     decode_icon_state,
     decode_int16,
+    decode_moisture_ratio,
+    decode_power_type,
     decode_relays,
     decode_scaled_int16,
     decode_states,
@@ -58,6 +64,7 @@ from .protocol import (
     encode_job_hours_reset,
     encode_power_toggle,
     encode_purge_toggle,
+    encode_time_data,
     identify_device_kind,
 )
 
@@ -197,25 +204,65 @@ class DriEazClient:
             return None
         return decode_device_info(raw, self._device_kind)
 
+    async def read_power_state(self) -> DehumidifierState:
+        """Read only the minimal state characteristics needed for power toggle checks."""
+        states = await self._read_optional(CHAR_STATES)
+        relays = await self._read_optional(CHAR_RELAYS)
+        icon_state = await self._read_optional(CHAR_ICON_STATE)
+        return DehumidifierState(
+            states=decode_states(states) if states else None,
+            relays=decode_relays(relays) if relays else None,
+            icon_state=decode_icon_state(icon_state) if icon_state else None,
+        )
+
     async def poll_state(
-        self, *, include_device_info: bool = True
+        self,
+        *,
+        include_device_info: bool = True,
+        include_outlet_sensors: bool = False,
+        include_slow_counters: bool = True,
     ) -> DehumidifierState:
-        """Poll all dehumidifier telemetry and state characteristics."""
+        """Poll dehumidifier telemetry and state characteristics."""
         device_info = await self.read_device_info() if include_device_info else None
+        power_type = (
+            await self._read_optional(CHAR_POWER_TYPE) if include_device_info else None
+        )
 
         inlet_temp = await self._read_optional(CHAR_INLET_TEMP)
         inlet_rh = await self._read_optional(CHAR_INLET_RH)
         inlet_gpp = await self._read_optional(CHAR_INLET_GPP)
-        outlet_temp = await self._read_optional(CHAR_OUTLET_TEMP)
-        outlet_rh = await self._read_optional(CHAR_OUTLET_RH)
+        outlet_temp = (
+            await self._read_optional(CHAR_OUTLET_TEMP)
+            if include_outlet_sensors
+            else None
+        )
+        outlet_rh = (
+            await self._read_optional(CHAR_OUTLET_RH)
+            if include_outlet_sensors
+            else None
+        )
         outlet_gpp = await self._read_optional(CHAR_OUTLET_GPP)
         process_temp = await self._read_optional(CHAR_PROCESS_TEMP)
         process_rh = await self._read_optional(CHAR_PROCESS_RH)
         amps = await self._read_optional(CHAR_AMPS)
-        job_hours = await self._read_optional(CHAR_JOB_HOURS)
-        life_hours = await self._read_optional(CHAR_LIFE_HOURS)
-        filter_clean = await self._read_optional(CHAR_FILTER_CLEAN)
-        coil_clean = await self._read_optional(CHAR_COIL_CLEAN)
+        job_hours = (
+            await self._read_optional(CHAR_JOB_HOURS) if include_slow_counters else None
+        )
+        life_hours = (
+            await self._read_optional(CHAR_LIFE_HOURS)
+            if include_slow_counters
+            else None
+        )
+        filter_clean = (
+            await self._read_optional(CHAR_FILTER_CLEAN)
+            if include_slow_counters
+            else None
+        )
+        coil_clean = (
+            await self._read_optional(CHAR_COIL_CLEAN)
+            if include_slow_counters
+            else None
+        )
         humidistat = await self._read_optional(CHAR_HUMIDISTAT)
         setpoint = await self._read_optional(CHAR_HUMIDISTAT_SETPOINT)
         states = await self._read_optional(CHAR_STATES)
@@ -228,10 +275,18 @@ class DriEazClient:
             device_info=device_info,
             inlet_temp_c=decode_scaled_int16(inlet_temp) if inlet_temp else None,
             inlet_rh=decode_scaled_int16(inlet_rh) if inlet_rh else None,
-            inlet_gpp=decode_scaled_int16(inlet_gpp) if inlet_gpp else None,
+            inlet_gpp=(
+                decode_moisture_ratio(inlet_gpp, self._device_kind)
+                if inlet_gpp
+                else None
+            ),
             outlet_temp_c=decode_scaled_int16(outlet_temp) if outlet_temp else None,
             outlet_rh=decode_scaled_int16(outlet_rh) if outlet_rh else None,
-            outlet_gpp=decode_scaled_int16(outlet_gpp) if outlet_gpp else None,
+            outlet_gpp=(
+                decode_moisture_ratio(outlet_gpp, self._device_kind)
+                if outlet_gpp
+                else None
+            ),
             process_temp_c=decode_scaled_int16(process_temp) if process_temp else None,
             process_rh=decode_scaled_int16(process_rh) if process_rh else None,
             amps=decode_scaled_int16(amps) if amps else None,
@@ -250,6 +305,7 @@ class DriEazClient:
             purge_countdown=(
                 decode_int16(purge_countdown) if purge_countdown else None
             ),
+            power_type=decode_power_type(power_type) if power_type else None,
         )
 
     async def toggle_power(self) -> None:
@@ -287,4 +343,24 @@ class DriEazClient:
         client = self._require_client()
         await client.write_gatt_char(
             CHAR_JOB_HOURS, encode_job_hours_reset(), response=True
+        )
+
+    async def write_time_data(
+        self,
+        timestamp: int | None = None,
+        tz_offset_seconds: int | None = None,
+    ) -> None:
+        """Sync the unit's internal RTC clock (12-byte TimeData characteristic)."""
+        client = self._require_client()
+        if client.services.get_characteristic(CHAR_TIME_DATA) is None:
+            return
+        if timestamp is None:
+            timestamp = int(time.time())
+        if tz_offset_seconds is None:
+            offset = datetime.now().astimezone().utcoffset()
+            tz_offset_seconds = int(offset.total_seconds()) if offset else 0
+        await client.write_gatt_char(
+            CHAR_TIME_DATA,
+            encode_time_data(timestamp, tz_offset_seconds),
+            response=False,
         )

@@ -18,6 +18,10 @@ JOB_HOURS_RESET_BYTE = 0x00
 # Advertisement status sentinel
 ADVERTISEMENT_STATUS_UNSET = 0xA3
 
+# Moisture ratio conversion: DehuWrap & RTOS report gr/kg (app scales by 0.4536 -> GPP),
+# whereas DehuSAMD51 & DehuRA6M4 report g/kg (app scales by 7.0 -> GPP).
+WRAP_RTOS_TO_G_PER_KG = 0.4536 / 7.0
+
 
 class DeviceKind(StrEnum):
     """Dri-Eaz hardware platform families, identified by primary BLE service UUID."""

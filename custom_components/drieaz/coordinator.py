@@ -32,6 +32,7 @@ from .const import DEFAULT_SCAN_INTERVAL_SECONDS, DOMAIN
 _LOGGER = logging.getLogger(__name__)
 
 COMMAND_SETTLE_SECONDS = 1.5
+SLOW_COUNTER_POLL_EVERY = 5
 
 
 class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
@@ -56,6 +57,7 @@ class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
         self.cached_device_info: DeviceInfo | None = None
         self.last_advertisement: DriEazAdvertisement | None = None
         self.last_service_info: bluetooth.BluetoothServiceInfoBleak | None = None
+        self._poll_count = 0
         self._lock = asyncio.Lock()
 
         super().__init__(
@@ -93,11 +95,40 @@ class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
             adv = parse_manufacturer_data(mfr, self.device_kind)
         except ValueError:
             return
+        prev_adv = self.last_advertisement
         self.last_advertisement = adv
         if self.serial_number is None:
             self.serial_number = adv.serial_number
         if self.model_name is None and adv.model_name:
             self.model_name = adv.model_name
+
+        # Invalidate cached DeviceInfo if firmware version changed (e.g. after OTA)
+        if (
+            adv.firmware_version
+            and self.cached_device_info is not None
+            and adv.firmware_version != self.cached_device_info.firmware_version
+        ):
+            self.cached_device_info = None
+
+        # Trigger an immediate refresh when physical buttons flip advertised state
+        if (
+            prev_adv is not None
+            and self.data is not None
+            and not self._lock.locked()
+            and (
+                (
+                    adv.is_non_idle is not None
+                    and prev_adv.is_non_idle is not None
+                    and adv.is_non_idle != prev_adv.is_non_idle
+                )
+                or (
+                    adv.is_humidistat_enabled is not None
+                    and prev_adv.is_humidistat_enabled is not None
+                    and adv.is_humidistat_enabled != prev_adv.is_humidistat_enabled
+                )
+            )
+        ):
+            self.hass.async_create_task(self.async_request_refresh())
 
     @property
     def device_name(self) -> str:
@@ -138,18 +169,34 @@ class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
             )
         return ble_device
 
-    def _merge_device_info(self, state: DehumidifierState) -> DehumidifierState:
-        """Update cached DeviceInfo and ensure state always carries it."""
+    def _merge_state(self, state: DehumidifierState) -> DehumidifierState:
+        """Merge cached DeviceInfo and slow-changing counters into a new snapshot."""
+        prev = self.data
+        updates: dict[str, Any] = {}
+
         if state.device_info is not None:
             self.cached_device_info = state.device_info
             if self.serial_number is None:
                 self.serial_number = state.device_info.serial_number
             if self.model_name is None and state.device_info.model_name:
                 self.model_name = state.device_info.model_name
-            return state
-        if self.cached_device_info is not None:
-            return replace(state, device_info=self.cached_device_info)
-        return state
+        elif self.cached_device_info is not None:
+            updates["device_info"] = self.cached_device_info
+
+        if prev is not None:
+            for field in (
+                "job_hours",
+                "life_hours",
+                "filter_clean_hours",
+                "coil_clean_hours",
+                "power_type",
+            ):
+                if getattr(state, field) is None:
+                    prev_val = getattr(prev, field)
+                    if prev_val is not None:
+                        updates[field] = prev_val
+
+        return replace(state, **updates) if updates else state
 
     async def _async_update_data(self) -> DehumidifierState:
         """Connect, calibrate, poll state, and disconnect."""
@@ -157,23 +204,30 @@ class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
             try:
                 ble_device = self._get_ble_device()
                 include_info = self.cached_device_info is None
+                include_slow = (self._poll_count % SLOW_COUNTER_POLL_EVERY) == 0
                 client = DriEazClient(
                     ble_device,
                     name=self.device_name,
                     device_kind=self.device_kind,
                 )
                 async with client:
-                    state = await client.poll_state(include_device_info=include_info)
+                    state = await client.poll_state(
+                        include_device_info=include_info,
+                        include_slow_counters=include_slow,
+                    )
             except (BleakError, DriEazError, TimeoutError) as err:
                 raise UpdateFailed(
                     f"Error communicating with Dri-Eaz {self.address}: {err}"
                 ) from err
 
-            return self._merge_device_info(state)
+            self._poll_count += 1
+            return self._merge_state(state)
 
     async def async_execute_command(
         self,
         command: Callable[[DriEazClient], Awaitable[None]],
+        *,
+        refresh_slow_counters: bool = False,
     ) -> DehumidifierState:
         """Connect, calibrate, run a command, re-poll state, and disconnect."""
         async with self._lock:
@@ -188,13 +242,16 @@ class DriEazCoordinator(DataUpdateCoordinator[DehumidifierState]):
                     await command(client)
                     await asyncio.sleep(COMMAND_SETTLE_SECONDS)
                     state = await client.poll_state(
-                        include_device_info=self.cached_device_info is None
+                        include_device_info=self.cached_device_info is None,
+                        include_slow_counters=refresh_slow_counters,
                     )
+            except HomeAssistantError:
+                raise
             except (BleakError, DriEazError, TimeoutError) as err:
                 raise HomeAssistantError(
                     f"Command failed for Dri-Eaz {self.address}: {err}"
                 ) from err
 
-            merged = self._merge_device_info(state)
+            merged = self._merge_state(state)
             self.async_set_updated_data(merged)
             return merged

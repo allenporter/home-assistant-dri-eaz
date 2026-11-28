@@ -16,6 +16,16 @@
       "no_devices_found": "No Dri-Eaz dehumidifiers found via Bluetooth"
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "description": "Configure polling settings for your Dri-Eaz dehumidifier.",
+        "data": {
+          "scan_interval": "Polling interval (seconds)"
+        }
+      }
+    }
+  },
   "entity": {
     "humidifier": {
       "dehumidifier": {
@@ -36,6 +46,7 @@
       "process_humidity": { "name": "Exhaust humidity" },
       "inlet_moisture": { "name": "Inlet moisture ratio" },
       "outlet_moisture": { "name": "Outlet moisture ratio" },
+      "delta_moisture": { "name": "Moisture removal" },
       "outlet_temperature": { "name": "Outlet temperature" },
       "outlet_humidity": { "name": "Outlet humidity" },
       "amps": { "name": "Current" },
@@ -64,7 +75,27 @@
       "life_hours": { "name": "Life hours" },
       "filter_clean_hours": { "name": "Filter service hours" },
       "coil_clean_hours": { "name": "Coil service hours" },
-      "purge_countdown": { "name": "Purge countdown" }
+      "purge_countdown": { "name": "Purge countdown" },
+      "icon_countdown": { "name": "Status countdown" },
+      "ble_app_state": {
+        "name": "Controller state",
+        "state": {
+          "init": "Initializing",
+          "idle": "Idle",
+          "compressor_wait": "Compressor wait",
+          "running": "Running",
+          "defrost_wait": "Defrost wait"
+        }
+      },
+      "power_type": {
+        "name": "Mains power",
+        "state": {
+          "115v_60hz": "115V 60Hz",
+          "230v_50hz": "230V 50Hz",
+          "110v_50hz": "110V 50Hz"
+        }
+      },
+      "rssi": { "name": "Signal strength" }
     },
     "binary_sensor": {
       "drying": { "name": "Drying" },
@@ -76,7 +107,8 @@
     },
     "button": {
       "purge": { "name": "Purge pump" },
-      "reset_job_hours": { "name": "Reset job hours" }
+      "reset_job_hours": { "name": "Reset job hours" },
+      "sync_clock": { "name": "Sync clock" }
     }
   }
 }

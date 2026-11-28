@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .const import BleAppState, BleResponseType, DeviceKind, HumidistatState, IconState
+from .const import (
+    BleAppState,
+    BleResponseType,
+    DeviceKind,
+    HumidistatState,
+    IconState,
+    PowerType,
+)
 
 
 @dataclass(frozen=True)
@@ -96,14 +103,64 @@ class DehumidifierState:
     icon_state: IconState | None = None
     icon_countdown: int | None = None
     purge_countdown: int | None = None
+    power_type: PowerType | None = None
 
     @property
     def is_running(self) -> bool:
-        """Return True if the unit is powered on / actively running."""
-        if self.states is not None and self.states.unit_drying:
+        """Return True if the unit is powered on / actively running.
+
+        Matches the Command Center Pro ControlsDetailFrg.updatePowerButtonState
+        state machine, supplemented with unit_drying and blower/compressor relays.
+        """
+        if self.icon_state in (
+            IconState.DRYING,
+            IconState.COMPRESSOR_DELAY,
+            IconState.DEFROST,
+            IconState.DROPLETS,
+            IconState.WAIT,
+        ):
             return True
+        if self.states is not None:
+            if self.states.unit_drying:
+                return True
+            if (
+                self.states.ble_app_state == BleAppState.RUNNING
+                and self.states.humidistat_state != HumidistatState.IDLE
+            ):
+                return True
+            if self.states.ble_app_state in (
+                BleAppState.COMPRESSOR_WAIT,
+                BleAppState.DEFROST_WAIT,
+            ) or self.states.humidistat_state in (
+                HumidistatState.WARMUP,
+                HumidistatState.COOLDOWN,
+                HumidistatState.COMPRESSOR_WAIT,
+            ):
+                return True
         return self.relays is not None and (
             self.relays.blower or self.relays.compressor
+        )
+
+    @property
+    def is_busy(self) -> bool:
+        """Return True if the unit is mid-transition (app disables power toggle)."""
+        if self.icon_state not in (None, IconState.NO_ICON):
+            return False
+        if self.states is None or self.states.unit_drying:
+            return False
+        if (
+            self.states.ble_app_state == BleAppState.RUNNING
+            and self.states.humidistat_state != HumidistatState.IDLE
+        ):
+            return False
+        return self.states.ble_app_state in (
+            BleAppState.INIT,
+            BleAppState.COMPRESSOR_WAIT,
+            BleAppState.DEFROST_WAIT,
+        ) or self.states.humidistat_state in (
+            HumidistatState.WARMUP,
+            HumidistatState.COOLDOWN,
+            HumidistatState.COMPRESSOR_WAIT,
         )
 
     @property
@@ -112,3 +169,10 @@ class DehumidifierState:
         if self.relays is not None and self.relays.compressor:
             return True
         return self.icon_state == IconState.DRYING
+
+    @property
+    def delta_gpp(self) -> float | None:
+        """Return moisture removed (inlet - outlet in g/kg, clamped at 0.0)."""
+        if self.inlet_gpp is None or self.outlet_gpp is None:
+            return None
+        return round(max(0.0, self.inlet_gpp - self.outlet_gpp), 2)

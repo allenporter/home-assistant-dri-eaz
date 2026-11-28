@@ -10,6 +10,7 @@ from .ble import DeviceKind
 from .const import (
     CONF_DEVICE_KIND,
     CONF_MODEL_NAME,
+    CONF_SCAN_INTERVAL,
     CONF_SERIAL_NUMBER,
     DEFAULT_SCAN_INTERVAL_SECONDS,
 )
@@ -41,7 +42,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: DriEazConfigEntry) -> bo
         device_kind=device_kind,
         serial_number=entry.data.get(CONF_SERIAL_NUMBER),
         model_name=entry.data.get(CONF_MODEL_NAME),
-        scan_interval=entry.options.get("scan_interval", DEFAULT_SCAN_INTERVAL_SECONDS),
+        scan_interval=entry.options.get(
+            CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_SECONDS
+        ),
     )
     entry.async_on_unload(coordinator.async_stop)
 

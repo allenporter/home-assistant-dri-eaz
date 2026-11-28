@@ -13,6 +13,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import (
     PERCENTAGE,
+    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     EntityCategory,
     UnitOfElectricCurrent,
     UnitOfTemperature,
@@ -22,7 +23,13 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import DriEazConfigEntry
-from .ble import DehumidifierState, HumidistatState, IconState
+from .ble import (
+    BleAppState,
+    DehumidifierState,
+    HumidistatState,
+    IconState,
+    PowerType,
+)
 from .coordinator import DriEazCoordinator
 from .entity import DriEazEntity
 
@@ -43,12 +50,29 @@ HUMIDISTAT_STATE_MAP: dict[HumidistatState, str] = {
     HumidistatState.COMPRESSOR_WAIT: "compressor_wait",
 }
 
+BLE_APP_STATE_MAP: dict[BleAppState, str] = {
+    BleAppState.INIT: "init",
+    BleAppState.IDLE: "idle",
+    BleAppState.COMPRESSOR_WAIT: "compressor_wait",
+    BleAppState.RUNNING: "running",
+    BleAppState.DEFROST_WAIT: "defrost_wait",
+}
+
+POWER_TYPE_MAP: dict[PowerType, str] = {
+    PowerType.V115_60HZ: "115v_60hz",
+    PowerType.V230_50HZ: "230v_50hz",
+    PowerType.V110_50HZ: "110v_50hz",
+}
+
 
 @dataclass(frozen=True, kw_only=True)
 class DriEazSensorEntityDescription(SensorEntityDescription):
     """Describes a Dri-Eaz sensor entity."""
 
-    value_fn: Callable[[DehumidifierState], float | int | str | None]
+    value_fn: Callable[[DehumidifierState], float | int | str | None] | None = None
+    coordinator_value_fn: (
+        Callable[[DriEazCoordinator], float | int | str | None] | None
+    ) = None
 
 
 SENSORS: tuple[DriEazSensorEntityDescription, ...] = (
@@ -97,6 +121,13 @@ SENSORS: tuple[DriEazSensorEntityDescription, ...] = (
         native_unit_of_measurement="g/kg",
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda s: s.outlet_gpp,
+    ),
+    DriEazSensorEntityDescription(
+        key="delta_moisture",
+        translation_key="delta_moisture",
+        native_unit_of_measurement="g/kg",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda s: s.delta_gpp,
     ),
     DriEazSensorEntityDescription(
         key="outlet_temperature",
@@ -191,6 +222,50 @@ SENSORS: tuple[DriEazSensorEntityDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda s: s.purge_countdown,
     ),
+    DriEazSensorEntityDescription(
+        key="icon_countdown",
+        translation_key="icon_countdown",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda s: s.icon_countdown,
+    ),
+    DriEazSensorEntityDescription(
+        key="ble_app_state",
+        translation_key="ble_app_state",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(BLE_APP_STATE_MAP.values()),
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda s: (
+            BLE_APP_STATE_MAP.get(s.states.ble_app_state)
+            if s.states is not None
+            else None
+        ),
+    ),
+    DriEazSensorEntityDescription(
+        key="power_type",
+        translation_key="power_type",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(POWER_TYPE_MAP.values()),
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=lambda s: (
+            POWER_TYPE_MAP.get(s.power_type) if s.power_type is not None else None
+        ),
+    ),
+    DriEazSensorEntityDescription(
+        key="rssi",
+        translation_key="rssi",
+        device_class=SensorDeviceClass.SIGNAL_STRENGTH,
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        coordinator_value_fn=lambda c: (
+            c.last_service_info.rssi if c.last_service_info is not None else None
+        ),
+    ),
 )
 
 
@@ -221,9 +296,15 @@ class DriEazSensor(DriEazEntity, SensorEntity):
         self._update_attrs()
 
     def _update_attrs(self) -> None:
+        if self._description.coordinator_value_fn is not None:
+            self._attr_native_value = self._description.coordinator_value_fn(
+                self.coordinator
+            )
+            return
         self._attr_native_value = (
             self._description.value_fn(self.coordinator.data)
             if self.coordinator.data is not None
+            and self._description.value_fn is not None
             else None
         )
 

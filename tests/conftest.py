@@ -132,11 +132,13 @@ def fixture_mock_ble_client() -> Generator[MagicMock]:
     client_instance.__aenter__ = AsyncMock(return_value=client_instance)
     client_instance.__aexit__ = AsyncMock(return_value=None)
     client_instance.poll_state = AsyncMock(return_value=state)
+    client_instance.read_power_state = AsyncMock(return_value=state)
     client_instance.toggle_power = AsyncMock()
     client_instance.toggle_purge = AsyncMock()
     client_instance.set_humidistat = AsyncMock()
     client_instance.set_humidistat_setpoint = AsyncMock()
     client_instance.reset_job_hours = AsyncMock()
+    client_instance.write_time_data = AsyncMock()
 
     with (
         patch(

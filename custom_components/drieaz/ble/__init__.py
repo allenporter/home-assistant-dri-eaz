@@ -28,6 +28,8 @@ from .protocol import (
     decode_icon_state,
     decode_int16,
     decode_job_data_report,
+    decode_moisture_ratio,
+    decode_power_type,
     decode_relays,
     decode_scaled_int16,
     decode_states,
@@ -36,6 +38,7 @@ from .protocol import (
     encode_job_hours_reset,
     encode_power_toggle,
     encode_purge_toggle,
+    encode_time_data,
     identify_device_kind,
     parse_manufacturer_data,
 )
@@ -66,6 +69,8 @@ __all__ = [
     "decode_icon_state",
     "decode_int16",
     "decode_job_data_report",
+    "decode_moisture_ratio",
+    "decode_power_type",
     "decode_relays",
     "decode_scaled_int16",
     "decode_states",
@@ -74,6 +79,7 @@ __all__ = [
     "encode_job_hours_reset",
     "encode_power_toggle",
     "encode_purge_toggle",
+    "encode_time_data",
     "identify_device_kind",
     "parse_manufacturer_data",
 ]

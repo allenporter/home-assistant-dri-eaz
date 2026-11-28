@@ -21,6 +21,13 @@ class DriEazButtonEntityDescription(ButtonEntityDescription):
     """Describes a Dri-Eaz button entity."""
 
     press_fn: Callable[[DriEazClient], Awaitable[None]]
+    refresh_slow_counters: bool = False
+
+
+async def _reset_job_hours_and_sync_clock(client: DriEazClient) -> None:
+    """Reset job hours and sync RTC clock (matching Command Center Pro)."""
+    await client.reset_job_hours()
+    await client.write_time_data()
 
 
 BUTTONS: tuple[DriEazButtonEntityDescription, ...] = (
@@ -34,7 +41,15 @@ BUTTONS: tuple[DriEazButtonEntityDescription, ...] = (
         translation_key="reset_job_hours",
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
-        press_fn=lambda client: client.reset_job_hours(),
+        press_fn=_reset_job_hours_and_sync_clock,
+        refresh_slow_counters=True,
+    ),
+    DriEazButtonEntityDescription(
+        key="sync_clock",
+        translation_key="sync_clock",
+        entity_category=EntityCategory.CONFIG,
+        entity_registry_enabled_default=False,
+        press_fn=lambda client: client.write_time_data(),
     ),
 )
 
@@ -66,4 +81,7 @@ class DriEazButton(DriEazEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         """Handle button press."""
-        await self.coordinator.async_execute_command(self._description.press_fn)
+        await self.coordinator.async_execute_command(
+            self._description.press_fn,
+            refresh_slow_counters=self._description.refresh_slow_counters,
+        )

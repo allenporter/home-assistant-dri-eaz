@@ -11,6 +11,7 @@ from homeassistant.components.humidifier import (
     HumidifierEntityFeature,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import DriEazConfigEntry
@@ -89,7 +90,11 @@ class DriEazHumidifier(DriEazEntity, HumidifierEntity):
         """Turn the dehumidifier on (state-guarded against toggle inversion)."""
 
         async def _cmd(client: DriEazClient) -> None:
-            current = await client.poll_state(include_device_info=False)
+            current = await client.read_power_state()
+            if current.is_busy:
+                raise HomeAssistantError(
+                    "Dehumidifier is mid-transition; try again shortly"
+                )
             if not current.is_running:
                 await client.toggle_power()
 
@@ -99,7 +104,11 @@ class DriEazHumidifier(DriEazEntity, HumidifierEntity):
         """Turn the dehumidifier off (state-guarded against toggle inversion)."""
 
         async def _cmd(client: DriEazClient) -> None:
-            current = await client.poll_state(include_device_info=False)
+            current = await client.read_power_state()
+            if current.is_busy:
+                raise HomeAssistantError(
+                    "Dehumidifier is mid-transition; try again shortly"
+                )
             if current.is_running:
                 await client.toggle_power()
 
@@ -116,6 +125,11 @@ class DriEazHumidifier(DriEazEntity, HumidifierEntity):
 
     async def async_set_mode(self, mode: str) -> None:
         """Switch between humidistat and continuous drying modes."""
+        valid_modes = (MODE_HUMIDISTAT, MODE_CONTINUOUS)
+        if mode not in valid_modes:
+            raise ServiceValidationError(
+                f"Invalid mode '{mode}'; expected one of {list(valid_modes)}"
+            )
         enable_humidistat = mode == MODE_HUMIDISTAT
 
         async def _cmd(client: DriEazClient) -> None:

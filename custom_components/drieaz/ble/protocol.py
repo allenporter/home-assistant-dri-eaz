@@ -13,11 +13,13 @@ from .const import (
     JOB_HOURS_RESET_BYTE,
     SERVICE_UUID_TO_KIND,
     TOGGLE_BYTE,
+    WRAP_RTOS_TO_G_PER_KG,
     BleAppState,
     BleResponseType,
     DeviceKind,
     HumidistatState,
     IconState,
+    PowerType,
     resolve_model_name,
 )
 from .models import (
@@ -144,6 +146,27 @@ def decode_scaled_int16(data: bytes) -> float:
     return struct.unpack("<h", data)[0] / 100.0
 
 
+def decode_moisture_ratio(
+    data: bytes, device_kind: DeviceKind = DeviceKind.UNKNOWN
+) -> float:
+    """Decode InletGPP / OutletGPP to g/kg across all dehumidifier families.
+
+    DehuSAMD51 and DehuRA6M4 report g/kg * 100 directly; DehuWrap and RTOS
+    report gr/kg * 100 and are normalized to g/kg.
+    """
+    value = decode_scaled_int16(data)
+    if device_kind in (DeviceKind.DEHU_WRAP, DeviceKind.RTOS):
+        return round(value * WRAP_RTOS_TO_G_PER_KG, 2)
+    return value
+
+
+def decode_power_type(data: bytes) -> PowerType:
+    """Decode the 1-byte PowerType enum."""
+    if len(data) != 1:
+        raise ValueError(f"Expected 1 byte for PowerType, got {len(data)}")
+    return _safe_enum(PowerType, data[0], PowerType.UNKNOWN)
+
+
 def decode_int16(data: bytes) -> int:
     """Decode a signed 16-bit little-endian integer."""
     if len(data) != 2:
@@ -244,3 +267,8 @@ def encode_humidistat_setpoint(rh_percent: int) -> bytes:
 def encode_job_hours_reset() -> bytes:
     """Encode the 1-byte JobHours reset command."""
     return bytes((JOB_HOURS_RESET_BYTE,))
+
+
+def encode_time_data(timestamp: int, tz_offset_seconds: int = 0) -> bytes:
+    """Encode the 12-byte TimeData payload (int64_le epoch + int32_le TZ offset)."""
+    return struct.pack("<qi", timestamp, tz_offset_seconds)

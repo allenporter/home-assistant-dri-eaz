@@ -25,14 +25,21 @@ from homeassistant.components.humidifier import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, STATE_ON
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.drieaz.ble import BleAppState
+from custom_components.drieaz.ble import (
+    BleAppState,
+    DehumidifierState,
+    DeviceRelays,
+    DeviceStates,
+    HumidistatState,
+    IconState,
+)
 from custom_components.drieaz.const import MODE_CONTINUOUS, MODE_HUMIDISTAT
 from custom_components.drieaz.diagnostics import async_get_config_entry_diagnostics
 
-from .conftest import make_revolution_state
+from .conftest import REVOLUTION_SERVICE_INFO, make_revolution_state
 
 
 async def test_setup_unload_and_entities(
@@ -67,6 +74,22 @@ async def test_setup_unload_and_entities(
     assert job_hours is not None
     assert int(job_hours.state) == 1
 
+    delta_moisture = hass.states.get(
+        "sensor.dri_eaz_revolution_078842_moisture_removal"
+    )
+    assert delta_moisture is not None
+    assert float(delta_moisture.state) == 0.0
+
+    icon_countdown = hass.states.get(
+        "sensor.dri_eaz_revolution_078842_status_countdown"
+    )
+    assert icon_countdown is not None
+    assert int(icon_countdown.state) == 0
+
+    ble_app_state = hass.states.get("sensor.dri_eaz_revolution_078842_controller_state")
+    assert ble_app_state is not None
+    assert ble_app_state.state == "defrost_wait"
+
     # Key binary sensors
     drying = hass.states.get("binary_sensor.dri_eaz_revolution_078842_drying")
     assert drying is not None
@@ -76,11 +99,13 @@ async def test_setup_unload_and_entities(
     assert blower is not None
     assert blower.state == STATE_ON
 
-    # Diagnostics redacts address & serial_number
+    # Diagnostics redacts address & serial_number and includes raw bitmasks
     diag = await async_get_config_entry_diagnostics(hass, config_entry)
     assert diag["entry"]["data"]["address"] == "**REDACTED**"
     assert diag["entry"]["data"]["serial_number"] == "**REDACTED**"
     assert diag["device_info"]["firmware_version"] == "9.2.3"
+    assert diag["raw_bitmasks"]["states_hex"] == "0x00c0"
+    assert diag["raw_bitmasks"]["relays_hex"] == "0x01"
 
     # Unload
     assert await hass.config_entries.async_unload(config_entry.entry_id)
@@ -135,11 +160,22 @@ async def test_humidifier_commands_and_toggle_guards(
     )
     mock_ble_client.set_humidistat.assert_awaited_once_with(False)
 
+    # Invalid mode raises ServiceValidationError
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            HUMIDIFIER_DOMAIN,
+            SERVICE_SET_MODE,
+            {ATTR_ENTITY_ID: entity_id, ATTR_MODE: "invalid_mode"},
+            blocking=True,
+        )
+
     # When unit is in standby (unit_drying=False), turn_on SHOULD send toggle_power
     mock_ble_client.toggle_power.reset_mock()
-    mock_ble_client.poll_state.return_value = make_revolution_state(
+    standby = make_revolution_state(
         unit_drying=False, ble_app_state=BleAppState.RUNNING
     )
+    mock_ble_client.read_power_state.return_value = standby
+    mock_ble_client.poll_state.return_value = standby
     await hass.services.async_call(
         HUMIDIFIER_DOMAIN,
         SERVICE_TURN_ON,
@@ -147,6 +183,31 @@ async def test_humidifier_commands_and_toggle_guards(
         blocking=True,
     )
     mock_ble_client.toggle_power.assert_awaited_once()
+
+    # When unit is mid-transition (busy), power toggle is blocked
+    mock_ble_client.toggle_power.reset_mock()
+    mock_ble_client.read_power_state.return_value = DehumidifierState(
+        states=DeviceStates(
+            raw=0x0008,
+            unit_drying=False,
+            defrost=False,
+            water_removal=False,
+            humidistat_state=HumidistatState.WARMUP,
+            ble_app_state=BleAppState.IDLE,
+        ),
+        relays=DeviceRelays(
+            raw=0x00, blower_high=False, blower=False, pump=False, compressor=False
+        ),
+        icon_state=IconState.NO_ICON,
+    )
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            HUMIDIFIER_DOMAIN,
+            SERVICE_TURN_OFF,
+            {ATTR_ENTITY_ID: entity_id},
+            blocking=True,
+        )
+    mock_ble_client.toggle_power.assert_not_called()
 
 
 async def test_button_presses_and_command_error(
@@ -181,3 +242,50 @@ async def test_button_presses_and_command_error(
             {ATTR_ENTITY_ID: "button.dri_eaz_revolution_078842_purge_pump"},
             blocking=True,
         )
+
+
+async def test_passive_advertisement_triggers_refresh_and_slow_counter_merge(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_ble_client: MagicMock,
+) -> None:
+    """Test passive BLE advertisement state flips trigger refresh and slow counters persist."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    coordinator = config_entry.runtime_data
+    assert mock_ble_client.poll_state.await_count == 1
+
+    # Intermediate poll omits slow counters, coordinator preserves previous values
+    mock_ble_client.poll_state.return_value = DehumidifierState(
+        inlet_temp_c=24.0,
+        inlet_rh=46.0,
+        inlet_gpp=9.0,
+        outlet_gpp=7.5,
+    )
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert coordinator.data.job_hours == 1
+    assert coordinator.data.life_hours == 1
+    assert coordinator.data.delta_gpp == 1.5
+
+    # First advertisement establishes baseline without triggering refresh
+    calls_before = mock_ble_client.poll_state.await_count
+    coordinator._async_handle_bluetooth_event(REVOLUTION_SERVICE_INFO, MagicMock())
+    await hass.async_block_till_done()
+    assert mock_ble_client.poll_state.await_count == calls_before
+
+    # Second advertisement with flipped is_non_idle triggers immediate refresh
+    flipped_info = MagicMock(
+        rssi=-60,
+        source=REVOLUTION_SERVICE_INFO.source,
+        service_uuids=REVOLUTION_SERVICE_INFO.service_uuids,
+        manufacturer_data={0x6789: bytes.fromhex("07 88 42 00 02 03")},
+    )
+    coordinator._async_handle_bluetooth_event(flipped_info, MagicMock())
+    await hass.async_block_till_done()
+    assert mock_ble_client.poll_state.await_count == calls_before + 1
+
+    # Diagnostics redacts the 3-byte serial prefix in manufacturer_data_hex
+    diag = await async_get_config_entry_diagnostics(hass, config_entry)
+    assert diag["bluetooth"]["manufacturer_data_hex"] == "******000203"
