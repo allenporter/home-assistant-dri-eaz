@@ -6,7 +6,7 @@ ty==1.4.0
 
 
 # Home Assistant testing dependencies
-pytest-homeassistant-custom-component==0.13.375
+pytest-homeassistant==2026.12.0
 syrupy>=4.6.1
 
 # Component dependencies
@@ -15,3 +15,4 @@ home-assistant-intents>=2024.4.3
 aiousbwatcher>=1.1.0
 serialx>=1.15.0
 aioesphomeapi>=29.0.0
+aiohasupervisor>=0.11.0
